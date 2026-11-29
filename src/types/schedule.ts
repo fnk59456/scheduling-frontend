@@ -204,6 +204,83 @@ export interface StaffingCoverage {
   source: 'plan' | 'unplanned' | 'rule' | 'template'
 }
 
+// ===== 換班推薦人選 (GET /schedules/versions/{id}/replacement-candidates/，2026-11-30) =====
+
+export interface ReplacementIssue {
+  code: string
+  /** 後端已組好、可直接顯示的中文句子 */
+  message: string
+}
+
+export interface ReplacementEmployee {
+  id: number
+  employee_id: string
+  name: string
+  position: string
+  branch: number | null
+  branch_name: string | null
+  contract_type: string
+  pay_type: 'monthly' | 'hourly'
+}
+
+export type ReplacementCandidateStatus = 'recommended' | 'warning' | 'blocked'
+
+export interface ReplacementCandidate {
+  employee: ReplacementEmployee
+  status: ReplacementCandidateStatus
+  /** 只用來排序，不顯示 */
+  score: number
+  same_branch: boolean
+  blockers: ReplacementIssue[]
+  warnings: ReplacementIssue[]
+  reasons: string[]
+  new_violations: ComplianceViolation[]
+  week_hours_before: number
+  week_hours_after: number
+  agreed_hours_per_week: number
+  same_day_shifts: { shift_template_id: number; name: string; start_time: string; end_time: string }[]
+}
+
+export type ReplacementCandidatesParams =
+  | { schedule: number; include_other_branches?: boolean }
+  | { date: string; shift_template: number; employee?: number; include_other_branches?: boolean }
+
+export interface ReplacementCandidatesResponse {
+  schedule_version_id: number
+  version_status: ScheduleVersionStatus
+  date: string
+  /** 0 = 週一 */
+  weekday: number
+  mode: 'replace' | 'add'
+  scope: 'branch' | 'organization'
+  shift: {
+    id: number
+    name: string
+    start_time: string
+    end_time: string
+    hours: number
+    required_certifications: { id: number; name: string }[]
+  }
+  replacing: null | {
+    employee: ReplacementEmployee
+    schedule_id: number
+    resolves: (ComplianceViolation & { message: string })[]
+    remaining_count: number
+  }
+  coverage: {
+    /** null = 這張班表沒有每日班別計畫 */
+    planned: boolean | null
+    required_min: number | null
+    required_max: number | null
+    assigned: number
+    assigned_after: number
+  }
+  cell_notes: { code: string; severity: ComplianceSeverity; message: string }[]
+  summary: { recommended: number; warning: number; blocked: number; total: number }
+  /** 後端已排好順序，前端不要重排 */
+  candidates: ReplacementCandidate[]
+}
+
 // ===== 每日班別計畫 (GET/PUT /schedules/versions/{id}/shift-plan/，2026-10-31) =====
 
 /** 星期範本鍵：'0'＝週一 … '6'＝週日 */

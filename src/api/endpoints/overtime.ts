@@ -24,8 +24,11 @@ export const overtimeApi = {
       .patch<OvertimeRecord>(`/overtime/records/${id}/`, data)
       .then((response) => response.data),
 
+  /**
+   * 從出勤計算加班。201＝第一次計算、新產生的紀錄；200＝這筆出勤已算過，回傳既有紀錄（2026-11-28 起不重複產生）。
+   */
   calculate: (attendanceId: number) =>
     apiClient
       .post<OvertimeRecord[]>('/overtime/records/calculate/', { attendance_id: attendanceId })
-      .then((response) => response.data),
+      .then((response) => ({ records: response.data, alreadyCalculated: response.status === 200 })),
 }

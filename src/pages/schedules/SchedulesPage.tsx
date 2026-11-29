@@ -6,7 +6,7 @@ import {
   CheckCircle, Clock, ShieldCheck, ArrowRight, AlertTriangle,
   CalendarDays, Download, FileCheck2, GitCompareArrows, MinusCircle,
   CalendarRange, PencilLine, PlusCircle, Sparkles,
-  Copy, Move,
+  Copy, Move, Users,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,7 @@ import type {
   CheckComplianceResult,
   ScheduleCompareResult,
   StaffingCoverage,
+  ReplacementCandidatesParams,
 } from '@/types/schedule'
 import { toast } from '@/hooks/use-toast'
 import { scheduleVersionsApi, schedulesApi } from '@/api/endpoints/schedules'
@@ -65,6 +66,9 @@ import { approvedLeaveDateMap, approvedLeaveFor, workingSchedules } from '@/lib/
 import { useComplianceSettings, useHolidayCalendar } from '@/hooks/useCompliance'
 import type { LLMScheduleResult } from '@/types/ai'
 import { ComplianceResultsPanel, isCoverageIssue, type ComplianceTarget } from './ComplianceResultsPanel'
+import { ReplacementCandidatesDialog } from './ReplacementCandidatesDialog'
+import { ScheduleIssueTooltip } from './ScheduleIssueTooltip'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   immediateIssueSuggestions,
   issueFromViolation,
@@ -592,6 +596,18 @@ export default function SchedulesPage() {
   const drawerOpener = useRef<HTMLButtonElement | null>(null)
   const closingForLocation = useRef(false)
   const [scheduleIssueFilter, setScheduleIssueFilter] = useState<ScheduleIssueFilter>('all')
+  // 換班推薦人選：換人帶 schedule；人力不足補人帶 date + shift_template
+  const [replacementTarget, setReplacementTarget] = useState<ReplacementCandidatesParams | null>(null)
+  const [replacementOpenCount, setReplacementOpenCount] = useState(0)
+  const openReplacement = (params: ReplacementCandidatesParams) => {
+    setReplacementTarget(params)
+    setReplacementOpenCount((count) => count + 1)
+  }
+  const openCoverageReplacement = (item: StaffingCoverage) => {
+    if (item.shift_template_id == null) return
+    setShowCompliancePanel(false)
+    openReplacement({ date: item.date, shift_template: item.shift_template_id })
+  }
 
   const violationMap = useMemo(() => {
     const map = new Map<string, ComplianceViolation[]>()
@@ -866,6 +882,21 @@ export default function SchedulesPage() {
       }
     } catch {
       setPhase('editing')
+    }
+  }
+
+  // 換班套用後：刷新班表；已做過合規檢查就安靜重跑一次，讓班次上的 !N 徽章更新（不自動開面板）
+  const refreshAfterReplacement = async () => {
+    await refetchSchedules()
+    if (!selectedVersion || !complianceResult) return
+    try {
+      const result = await checkCompliance.mutateAsync({ versionId: selectedVersion.id })
+      setComplianceResult(result)
+      setComplianceRun((run) => run + 1)
+      setLocatedIssue(null)
+      setPhase(result.violations.some((v) => v.severity === 'hard') ? 'violations' : 'done')
+    } catch {
+      // 錯誤提示由 useCheckCompliance 處理
     }
   }
 
@@ -1587,12 +1618,25 @@ export default function SchedulesPage() {
           messageForViolation={complianceMessage}
           onClose={() => setShowCompliancePanel(false)}
           onNavigate={navigateToIssue}
+          onFindReplacement={openCoverageReplacement}
+          onRecheck={() => { void handleCheckCompliance() }}
+          isRechecking={checkCompliance.isPending}
+          versionLabel={selectedVersion?.version_label}
+          shiftNameFor={(id) => (id == null ? '全日' : templates.find((item) => item.id === id)?.name ?? '')}
           onRestoreFocus={() => {
             if (!closingForLocation.current) drawerOpener.current?.focus({ preventScroll: true })
             closingForLocation.current = false
           }}
         />
       )}
+      <ReplacementCandidatesDialog
+        key={`replacement-${replacementOpenCount}`}
+        open={!!replacementTarget}
+        versionId={selectedVersion?.id}
+        params={replacementTarget}
+        onOpenChange={(value) => { if (!value) setReplacementTarget(null) }}
+        onApplied={() => { void refreshAfterReplacement() }}
+      />
       {locatedIssue && (
         <Button size="sm" className="fixed bottom-4 right-4 z-40 shadow-lg"
           onClick={(event) => {
@@ -1703,6 +1747,7 @@ export default function SchedulesPage() {
               ↔ 左右滑動查看完整一週；員工欄固定在左側。手機請點選格子指派班次。
             </p>
             <div ref={scheduleScrollerRef} className="overflow-auto rounded-lg border">
+              <TooltipProvider delayDuration={200}>
               <table className="min-w-[980px] w-full text-sm">
                 <thead className="sticky top-0 bg-background/95 backdrop-blur border-b">
                   <tr>
@@ -1739,9 +1784,18 @@ export default function SchedulesPage() {
                                 item.source === 'unplanned' && 'border-orange-300 bg-orange-50 text-orange-700',
                                 locatedIssue?.kind === 'coverage' && coverageAnchor(locatedIssue.item) === coverageAnchor(item)
                                   && 'ring-2 ring-inset ring-primary',
+                                item.status === 'under' && item.shift_template_id != null && 'cursor-pointer hover:bg-rose-100',
                               )} title={item.source === 'unplanned'
                                 ? '這天的計畫沒有開這個班，是要改計畫還是移走這個人？'
-                                : `已排 ${item.assigned}／最少 ${item.required_min}${item.required_max === null ? '' : `／最多 ${item.required_max}`}`}>
+                                : `已排 ${item.assigned}／最少 ${item.required_min}${item.required_max === null ? '' : `／最多 ${item.required_max}`}${item.status === 'under' && item.shift_template_id != null ? '。點一下找人補班' : ''}`}
+                              {...(item.status === 'under' && item.shift_template_id != null ? {
+                                role: 'button',
+                                'aria-label': `${item.shift_name ?? ''} 人力不足，找人補班`,
+                                onClick: () => openCoverageReplacement(item),
+                                onKeyDown: (event: React.KeyboardEvent) => {
+                                  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openCoverageReplacement(item) }
+                                },
+                              } : {})}>
                                 {item.source === 'unplanned'
                                   ? `${item.shift_name || '全日'} 未開班（已排 ${item.assigned} 人）`
                                   : `${item.shift_name || '全日'} ${item.assigned}/${item.required_min}${item.status === 'under' ? ' 人力不足' : item.status === 'over' ? ' 超過上限' : ' 已達標'}`}
@@ -1871,6 +1925,7 @@ export default function SchedulesPage() {
                                         isDimmed && 'opacity-30',
                                       )}
                                     >
+                                      <ScheduleIssueTooltip issues={isLeave ? [] : issues}>
                                       <button
                                         id={`schedule-shift-${e.id}-${date}-${schedule.shift_template.id}`}
                                         type="button"
@@ -1886,7 +1941,8 @@ export default function SchedulesPage() {
                                           focusedShift === schedule.shift_template.id && 'outline outline-2 -outline-offset-2 outline-primary',
                                         )}
                                         onClick={() => openEditSchedule(schedule)}
-                                        title={title || undefined}
+                                        // 有問題的班次改用 ScheduleIssueTooltip；請假卡維持原生提示
+                                        title={isLeave ? title || undefined : undefined}
                                       >
                                         <div className="pr-3">
                                           <div className={cn('truncate text-xs font-semibold', isLeave ? 'text-violet-800 dark:text-violet-200' : isHard ? 'text-destructive' : isSoft ? 'text-amber-700' : chip.text)}>
@@ -1911,6 +1967,7 @@ export default function SchedulesPage() {
                                           </span>
                                         )}
                                       </button>
+                                      </ScheduleIssueTooltip>
                                     </div>
                                   )
                                 })}
@@ -1967,6 +2024,7 @@ export default function SchedulesPage() {
                   ))}
                 </tbody>
               </table>
+              </TooltipProvider>
             </div>
             </>
           )}
@@ -2489,6 +2547,13 @@ export default function SchedulesPage() {
               <div className="space-y-3 rounded-lg border p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-medium">班次合規診斷</h3>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"
+                    onClick={() => {
+                      setShowScheduleDialog(false)
+                      openReplacement({ schedule: editingSchedule.id })
+                    }}>
+                    <Users className="mr-1 h-3.5 w-3.5" />找人換班
+                  </Button>
                   <Badge variant="destructive" className="ml-auto">
                     違規 {(scheduleIssuesById.get(editingSchedule.id) ?? []).filter((issue) => issue.severity === 'hard').length}
                   </Badge>
@@ -2538,7 +2603,20 @@ export default function SchedulesPage() {
             )}
 
             <DialogFooter className="flex items-center justify-between sm:justify-between">
-              <div>
+              <div className="flex gap-2">
+                {/* 有合規診斷時按鈕已在診斷區塊內，這裡不重複 */}
+                {editingSchedule && !(scheduleIssuesById.get(editingSchedule.id)?.length) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setShowScheduleDialog(false)
+                      openReplacement({ schedule: editingSchedule.id })
+                    }}
+                  >
+                    <Users className="mr-1 h-4 w-4" />找人換班
+                  </Button>
+                )}
                 {editingSchedule && (
                   <Button
                     type="button"

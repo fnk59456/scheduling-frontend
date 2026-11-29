@@ -1,4 +1,4 @@
-import type { ComplianceViolation } from '@/types/schedule'
+import type { CheckComplianceResult, ComplianceViolation, StaffingCoverage } from '@/types/schedule'
 
 export type IssueSeverity = 'hard' | 'soft'
 
@@ -171,3 +171,88 @@ export const immediateIssueSuggestions = {
   leave: '確認請假是否需取消，否則請改派其他同事。',
   unplanned: '到「每日班別」把這個班加進當天的計畫，或把人移到有開的班。',
 } as const
+
+// ===== 人力（coverage）三類：面板與匯出共用同一套文案 =====
+
+export const coverageMetadata = {
+  under: {
+    title: '人力不足',
+    description: '已排人數低於每日班別計畫設定的需求人數。',
+    suggestion: '指派工時還有餘裕的同事，或用 AI 排班補齊缺口。',
+  },
+  over: {
+    title: '超過人數上限',
+    description: '已排人數超過每日班別計畫設定的上限。',
+    suggestion: '把多出來的人移到人力不足的班次，或調高這個班的上限。',
+  },
+  unplanned: {
+    title: '未開班卻有人排班',
+    description: '每日班別計畫沒有開這個班，卻有人被排進來。',
+    suggestion: '到「每日班別」把這個班加進當天的計畫，或把人移到有開的班。',
+  },
+} as const
+
+export function coverageKind(item: StaffingCoverage) {
+  if (item.source === 'unplanned') return 'unplanned' as const
+  if (item.status === 'under') return 'under' as const
+  return 'over' as const
+}
+
+export function coverageMessage(item: StaffingCoverage) {
+  if (item.source === 'unplanned') return `計畫沒開這個班，卻排了 ${item.assigned} 人`
+  if (item.status === 'under') return `已排 ${item.assigned} / 需要 ${item.required_min} 人`
+  return `已排 ${item.assigned} 人，超過上限 ${item.required_max ?? '未設定'}`
+}
+
+export function isCoverageIssue(item: StaffingCoverage) {
+  return item.status !== 'ok' || item.source === 'unplanned'
+}
+
+// ===== 下載錯誤訊息（CSV，Excel 可直接開） =====
+
+export const complianceReportHeader = ['性質', '分類', '日期', '員工編號', '員工姓名', '班別', '內容', '相關日期', '處理建議']
+
+/** 把合規檢查結果攤平成報表列：違規 → 提醒 → 人力，各自依日期排序 */
+export function buildComplianceReportRows(
+  result: CheckComplianceResult,
+  messageForViolation: (violation: ComplianceViolation) => string,
+  shiftNameFor: (shiftTemplateId: number | null) => string = () => '',
+): string[][] {
+  const softRuleTypes = result.soft_rule_types ?? []
+  const violationRows = result.violations.map((violation) => {
+    const soft = isSoftViolation(violation, softRuleTypes)
+    const presentation = violationPresentation(violation, messageForViolation(violation))
+    return {
+      rank: soft ? 1 : 0,
+      date: violation.schedule_date,
+      row: [
+        soft ? '提醒' : '違規',
+        presentation.title,
+        violation.schedule_date,
+        violation.employee_code,
+        violation.employee_name,
+        shiftNameFor(violation.shift_template_id),
+        presentation.message,
+        violation.related_dates.filter((day) => day !== violation.schedule_date).join('、'),
+        presentation.suggestion,
+      ],
+    }
+  })
+  const coverageRows = result.coverage.filter(isCoverageIssue).map((item) => {
+    const metadata = coverageMetadata[coverageKind(item)]
+    return {
+      rank: 2,
+      date: item.date,
+      row: ['人力', metadata.title, item.date, '', '', item.shift_name || '全日', coverageMessage(item), '', metadata.suggestion],
+    }
+  })
+  return [...violationRows, ...coverageRows]
+    .sort((a, b) => a.rank - b.rank || a.date.localeCompare(b.date))
+    .map(({ row }) => row)
+}
+
+export function toCsv(rows: string[][]) {
+  const escape = (value: string) => `"${value.replace(/"/g, '""')}"`
+  // BOM 讓 Excel 以 UTF-8 開啟中文
+  return `﻿${rows.map((row) => row.map(escape).join(',')).join('\r\n')}`
+}

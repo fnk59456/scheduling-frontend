@@ -19,6 +19,12 @@ npm install
 npm run dev       # Vite dev server on :3000, proxies /api -> http://localhost:8000
 npm run build     # tsc (type-check, noEmit) then vite build -> dist/
 npm run preview   # serve the production build locally
+npm test          # Vitest unit tests (src/**/*.test.ts)
+npm run smoke     # static marker checks + unit tests + build
+
+# API contract smoke against a local/test backend (credentials from env, never committed):
+SMOKE_USERNAME=... SMOKE_PASSWORD=... npm run smoke:api
+# add SMOKE_ALLOW_WRITES=1 to also exercise overtime calculate (creates records)
 
 # Point the dev proxy at a non-default backend:
 VITE_PROXY_TARGET=http://localhost:8001 npm run dev
@@ -27,10 +33,13 @@ VITE_PROXY_TARGET=http://localhost:8001 npm run dev
 firebase deploy --only hosting
 ```
 
-There is no test runner configured (no `test` script, no vitest/jest config) —
-`npm run build` (which runs `tsc`) is the only automated check. Treat a clean
-`tsc` pass as the bar for "done"; verify UI changes by running `npm run dev`
-and exercising the page in a browser.
+Automated checks: `npm run smoke` runs `scripts/smoke-frontend.mjs` (source
+markers for each handed-off feature), Vitest unit tests for pure logic in
+`lib/` and endpoint contracts (with `@/api/client` mocked), then `tsc` + build.
+Keep testable logic in `lib/` so tests don't pull in the Axios/Firebase client.
+`scripts/smoke-api.mjs` checks the backend response shapes the UI relies on.
+Still verify UI changes by running `npm run dev` and exercising the page in a
+browser.
 
 ### Environment variables
 

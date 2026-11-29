@@ -22,6 +22,8 @@ import type {
   ShiftPlanCopyFromRequest,
   ShiftPlanDayRequest,
   ShiftPlanRow,
+  ReplacementCandidatesParams,
+  ReplacementCandidatesResponse,
 } from '@/types/schedule'
 
 export const scheduleVersionsApi = {
@@ -76,6 +78,12 @@ export const scheduleVersionsApi = {
   checkCompliance: (id: number, body?: CheckComplianceRequest) =>
     apiClient
       .post<CheckComplianceResult>(`/schedules/versions/${id}/check-compliance/`, body ?? {})
+      .then((r) => r.data),
+
+  /** 換班推薦人選：純讀取、不扣 AI 用量；後端已排序，前端不要重排 */
+  replacementCandidates: (id: number, params: ReplacementCandidatesParams) =>
+    apiClient
+      .get<ReplacementCandidatesResponse>(`/schedules/versions/${id}/replacement-candidates/`, { params })
       .then((r) => r.data),
 
   deriveLegal: (bVersionId: number, body?: DeriveLegalRequest) =>

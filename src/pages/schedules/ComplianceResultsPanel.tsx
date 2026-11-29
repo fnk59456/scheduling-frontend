@@ -1,11 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CheckCircle, ChevronDown, ShieldAlert } from 'lucide-react'
+import { ArrowRight, CheckCircle, ChevronDown, Download, Loader2, RefreshCw, ShieldAlert, UserPlus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import {
+  buildComplianceReportRows,
+  complianceReportHeader,
   complianceRulePresentations,
+  coverageKind,
+  coverageMessage,
+  coverageMetadata,
+  isCoverageIssue,
+  toCsv,
   isSoftViolation,
   violationPresentation,
   type IssueSeverity,
@@ -18,9 +25,8 @@ export type ComplianceTarget =
   | { kind: 'coverage'; item: StaffingCoverage }
   | { kind: IssueSeverity; item: ComplianceViolation }
 
-export function isCoverageIssue(item: StaffingCoverage) {
-  return item.status !== 'ok' || item.source === 'unplanned'
-}
+// 舊的匯入點：SchedulesPage 從這裡拿 isCoverageIssue
+export { isCoverageIssue }
 
 type GroupItem = {
   id: string
@@ -39,36 +45,6 @@ type Group = {
   items: GroupItem[]
 }
 
-const coverageMetadata = {
-  under: {
-    title: '人力不足',
-    description: '已排人數低於每日班別計畫設定的需求人數。',
-    suggestion: '指派工時還有餘裕的同事，或用 AI 排班補齊缺口。',
-  },
-  over: {
-    title: '超過人數上限',
-    description: '已排人數超過每日班別計畫設定的上限。',
-    suggestion: '把多出來的人移到人力不足的班次，或調高這個班的上限。',
-  },
-  unplanned: {
-    title: '未開班卻有人排班',
-    description: '每日班別計畫沒有開這個班，卻有人被排進來。',
-    suggestion: '到「每日班別」把這個班加進當天的計畫，或把人移到有開的班。',
-  },
-} as const
-
-function coverageKind(item: StaffingCoverage) {
-  if (item.source === 'unplanned') return 'unplanned' as const
-  if (item.status === 'under') return 'under' as const
-  return 'over' as const
-}
-
-function coverageMessage(item: StaffingCoverage) {
-  if (item.source === 'unplanned') return `計畫沒開這個班，卻排了 ${item.assigned} 人`
-  if (item.status === 'under') return `已排 ${item.assigned} / 需要 ${item.required_min} 人`
-  return `已排 ${item.assigned} 人，超過上限 ${item.required_max ?? '未設定'}`
-}
-
 export function ComplianceResultsPanel({
   result,
   open,
@@ -76,6 +52,11 @@ export function ComplianceResultsPanel({
   weekTo,
   messageForViolation,
   onNavigate,
+  onFindReplacement,
+  onRecheck,
+  isRechecking = false,
+  versionLabel,
+  shiftNameFor,
   onClose,
   onRestoreFocus,
 }: {
@@ -85,6 +66,14 @@ export function ComplianceResultsPanel({
   weekTo: string
   messageForViolation: (violation: ComplianceViolation) => string
   onNavigate: (target: ComplianceTarget) => void
+  /** 人力不足的班「找人補班」；不傳就不顯示按鈕 */
+  onFindReplacement?: (item: StaffingCoverage) => void
+  /** 重新跑一次合規檢查（改完班表後用） */
+  onRecheck?: () => void
+  isRechecking?: boolean
+  /** 下載檔名用 */
+  versionLabel?: string
+  shiftNameFor?: (shiftTemplateId: number | null) => string
   onClose: () => void
   onRestoreFocus: () => void
 }) {
@@ -156,6 +145,19 @@ export function ComplianceResultsPanel({
   const filter = selectedFilter ?? (counts.hard ? 'hard' : counts.coverage ? 'coverage' : counts.soft ? 'soft' : 'all')
   const visibleGroups = filter === 'all' ? groups : groups.filter((group) => group.kind === filter)
   const openGroup = selectedGroup === undefined ? visibleGroups[0]?.key : selectedGroup
+
+  // 下載整個檢查範圍（不受本週／分類篩選影響），CSV 可直接用 Excel 開
+  const downloadReport = () => {
+    const rows = buildComplianceReportRows(result, messageForViolation, shiftNameFor)
+    const csv = toCsv([complianceReportHeader, ...rows])
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `合規檢查_${(versionLabel || `版本${result.schedule_version_id}`).replace(/[\\/:*?"<>|]/g, '_')}.csv`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+  const reportCount = result.violations.length + result.coverage.filter(isCoverageIssue).length
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose() }}>
@@ -233,8 +235,8 @@ export function ComplianceResultsPanel({
                     </div>
                     <ul className="divide-y">
                       {group.items.map(({ id, employeeName, date, message, target }) => (
-                        <li key={id}>
-                          <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/40"
+                        <li key={id} className="flex items-stretch">
+                          <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/40"
                             onClick={() => {
                               if (listRef.current) scrollTop.current = listRef.current.scrollTop
                               onNavigate(target)
@@ -250,6 +252,13 @@ export function ComplianceResultsPanel({
                             </span>
                             <span className="flex shrink-0 items-center gap-1 text-xs text-primary">定位 <ArrowRight className="h-3.5 w-3.5" /></span>
                           </button>
+                          {onFindReplacement && target.kind === 'coverage' && target.item.status === 'under'
+                            && target.item.source !== 'unplanned' && target.item.shift_template_id != null && (
+                            <Button type="button" size="sm" variant="outline" className="my-auto mr-3 h-7 shrink-0 px-2 text-xs"
+                              onClick={() => onFindReplacement(target.item)}>
+                              <UserPlus className="mr-1 h-3.5 w-3.5" />找人補班
+                            </Button>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -259,6 +268,18 @@ export function ComplianceResultsPanel({
             )
           })}
         </div>
+
+        <footer className="flex shrink-0 gap-2 border-t px-4 py-3 sm:px-5">
+          <Button type="button" variant="outline" className="flex-1" disabled={reportCount === 0} onClick={downloadReport}>
+            <Download className="mr-2 h-4 w-4" />下載錯誤訊息
+          </Button>
+          {onRecheck && (
+            <Button type="button" variant="outline" className="flex-1" disabled={isRechecking} onClick={onRecheck}>
+              {isRechecking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+              重新檢查
+            </Button>
+          )}
+        </footer>
       </DialogContent>
     </Dialog>
   )

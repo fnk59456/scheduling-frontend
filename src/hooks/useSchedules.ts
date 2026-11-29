@@ -12,6 +12,7 @@ import type {
   ShiftPlanApplyTemplateRequest,
   ShiftPlanCopyFromRequest,
   ShiftPlanDayRequest,
+  ReplacementCandidatesParams,
 } from '@/types/schedule'
 import { toast } from '@/hooks/use-toast'
 import axios from 'axios'
@@ -182,6 +183,58 @@ export function useCheckCompliance() {
     mutationFn: ({ versionId, body }: { versionId: number; body?: CheckComplianceRequest }) =>
       scheduleVersionsApi.checkCompliance(versionId, body),
     onError: () => toast({ title: '合規檢查失敗', description: '無法完成合規檢查', variant: 'destructive' }),
+  })
+}
+
+/** 換班推薦人選：面板開著才查；班表一改結果就不同，所以不快取 */
+export function useReplacementCandidates(
+  versionId: number | undefined,
+  params: ReplacementCandidatesParams | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ['replacementCandidates', versionId, params],
+    queryFn: () => scheduleVersionsApi.replacementCandidates(versionId!, params!),
+    enabled: enabled && !!versionId && !!params,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+}
+
+/** 套用換班人選：換人 PATCH employee；加人 POST 一筆新班次（欄位同拖曳複製）。成功提示由呼叫端決定。 */
+export function useApplyReplacement() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input:
+      | { mode: 'replace'; scheduleId: number; employeeId: number }
+      | { mode: 'add'; versionId: number; employeeId: number; date: string; shiftTemplateId: number; hours: number }) => (
+      input.mode === 'replace'
+        ? schedulesApi.update(input.scheduleId, { employee: input.employeeId })
+        : schedulesApi.create({
+          schedule_version: input.versionId,
+          employee: input.employeeId,
+          schedule_date: input.date,
+          shift_template: input.shiftTemplateId,
+          expected_hours: input.hours,
+          status: 'assigned',
+          notes: '',
+        })
+    ),
+    onSuccess: () => {
+      // 人選面板套用後就關閉，且查詢 staleTime=0，下次開啟會重查，不必在此 invalidate
+      qc.invalidateQueries({ queryKey: SCHEDULES_KEY })
+    },
+    onError: (err) => {
+      const locked = axios.isAxiosError(err) && err.response?.status === 409
+      toast({
+        title: '套用失敗',
+        description: locked
+          ? '已簽核的班表不能修改，請先取消簽核'
+          : parseApiErrorMessage(err, '無法套用換班人選'),
+        variant: 'destructive',
+      })
+    },
   })
 }
 

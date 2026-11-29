@@ -6,6 +6,11 @@ const compliancePanel = read('src/pages/schedules/ComplianceResultsPanel.tsx')
 const complianceLib = read('src/lib/scheduleCompliance.ts')
 const approval = read('src/pages/schedules/ApprovalScheduleSummaryPage.tsx')
 const employeeForm = read('src/pages/employees/EmployeeFormDialog.tsx')
+const replacementDialog = read('src/pages/schedules/ReplacementCandidatesDialog.tsx')
+const scheduleHooks = read('src/hooks/useSchedules.ts')
+const overtimeApi = read('src/api/endpoints/overtime.ts')
+const overtimeHooks = read('src/hooks/useOvertime.ts')
+const issueTooltip = read('src/pages/schedules/ScheduleIssueTooltip.tsx')
 
 const checks = [
   ['簽核總表使用員工編號自然排序', approval.includes("localeCompare(b.employee_id, 'zh-TW', { numeric: true })")],
@@ -26,6 +31,25 @@ const checks = [
     'holiday_work_refused', 'org_closed_day', 'female_night_shift',
     'max_monthly_overtime_hours', 'min_break_minutes',
   ].every((rule) => complianceLib.includes(`${rule}: {`))],
+  // ===== 2026-11-30 換班推薦人選 =====
+  ['換班人選查詢不快取', scheduleHooks.includes('replacementCandidates') && scheduleHooks.includes('staleTime: 0')],
+  ['換人走 PATCH employee、加人走 POST', scheduleHooks.includes('schedulesApi.update(input.scheduleId, { employee: input.employeeId })')
+    && scheduleHooks.includes("status: 'assigned'")],
+  ['套用遇到 409 顯示已簽核提示', scheduleHooks.includes('已簽核的班表不能修改，請先取消簽核')],
+  ['人選分三段且不重排', ['推薦', '可以排，但要留意', '不建議'].every((marker) => replacementDialog.includes(marker))
+    && !/candidates[^\n]*\.sort\(/.test(replacementDialog)],
+  ['不建議預設收合、選了要確認', replacementDialog.includes('useState(false)') && replacementDialog.includes('仍要排入')],
+  ['非草稿版本不顯示套用按鈕', replacementDialog.includes("version_status === 'draft'")],
+  ['可加查其他分店', replacementDialog.includes('也看其他分店的人') && replacementDialog.includes('include_other_branches: true')],
+  ['三個入口都有', schedules.includes('openReplacement({ schedule: editingSchedule.id })')
+    && compliancePanel.includes('找人補班') && schedules.includes('openCoverageReplacement(item)')],
+  ['套用後重跑合規檢查', schedules.includes('refreshAfterReplacement')],
+  // ===== 2026-11-28 加班重複計算 =====
+  ['加班計算回傳是否已算過', overtimeApi.includes('alreadyCalculated: response.status === 200')],
+  ['加班提示依狀態分流', overtimeHooks.includes('overtimeCalculationToast(records.length, alreadyCalculated)')],
+  // ===== 合規補強（參考競品） =====
+  ['班次卡滑過顯示問題', issueTooltip.includes('點一下查看處理建議') && schedules.includes('<ScheduleIssueTooltip')],
+  ['合規面板可重新檢查與下載', compliancePanel.includes('重新檢查') && compliancePanel.includes('下載錯誤訊息')],
 ]
 
 let failed = 0

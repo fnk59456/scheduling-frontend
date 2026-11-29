@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { overtimeApi, type OvertimeRecordFilters } from '@/api/endpoints/overtime'
 import { parseApiErrorMessage } from '@/api/errors'
 import { toast } from '@/hooks/use-toast'
+import { overtimeCalculationToast } from '@/lib/overtimeMessages'
 
 const OVERTIME_KEY = ['overtime-records']
 
@@ -33,14 +34,9 @@ export function useCalculateOvertime() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (attendanceId: number) => overtimeApi.calculate(attendanceId),
-    onSuccess: (records) => {
+    onSuccess: ({ records, alreadyCalculated }) => {
       queryClient.invalidateQueries({ queryKey: OVERTIME_KEY })
-      toast({
-        title: records.length > 0 ? '計算完成' : '無需建立加班紀錄',
-        description: records.length > 0
-          ? `已產生 ${records.length} 筆加班紀錄`
-          : '此筆出勤沒有超出排定工時。',
-      })
+      toast(overtimeCalculationToast(records.length, alreadyCalculated))
     },
     onError: (error) => toast({
       title: '計算失敗',
