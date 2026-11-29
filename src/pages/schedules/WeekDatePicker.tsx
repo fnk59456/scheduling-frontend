@@ -35,6 +35,10 @@ function formatDate(date: Date) {
   return `${year}-${month}-${day}`
 }
 
+function formatShortDate(date: Date) {
+  return `${date.getMonth() + 1}/${date.getDate()}`
+}
+
 export function WeekDatePicker({ weekStart, onSelectDate }: WeekDatePickerProps) {
   const [open, setOpen] = useState(false)
   const [viewYear, setViewYear] = useState(weekStart.getFullYear())
@@ -106,7 +110,8 @@ export function WeekDatePicker({ weekStart, onSelectDate }: WeekDatePickerProps)
         onClick={() => setOpen((current) => !current)}
       >
         <CalendarDays className="h-4 w-4 text-primary" />
-        <span>{formatDate(selectedWeekStart)} ～ {formatDate(selectedWeekEnd)}</span>
+        <span className="hidden sm:inline">{formatDate(selectedWeekStart)} ～ {formatDate(selectedWeekEnd)}</span>
+        <span className="sm:hidden">{formatShortDate(selectedWeekStart)}～{formatShortDate(selectedWeekEnd)}</span>
       </Button>
 
       {open && (

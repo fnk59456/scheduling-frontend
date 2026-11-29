@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -43,6 +43,7 @@ import type {
   ComplianceViolation,
   CheckComplianceResult,
   ScheduleCompareResult,
+  StaffingCoverage,
 } from '@/types/schedule'
 import { toast } from '@/hooks/use-toast'
 import { scheduleVersionsApi, schedulesApi } from '@/api/endpoints/schedules'
@@ -63,7 +64,7 @@ import type { LeaveRequest } from '@/types/leave'
 import { approvedLeaveDateMap, approvedLeaveFor, workingSchedules } from '@/lib/leaveDates'
 import { useComplianceSettings, useHolidayCalendar } from '@/hooks/useCompliance'
 import type { LLMScheduleResult } from '@/types/ai'
-import { ComplianceResultsPanel } from './ComplianceResultsPanel'
+import { ComplianceResultsPanel, isCoverageIssue, type ComplianceTarget } from './ComplianceResultsPanel'
 import {
   immediateIssueSuggestions,
   issueFromViolation,
@@ -121,6 +122,10 @@ const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
 type VersionGroup = 'unapproved' | 'approved'
 type CompareFilter = 'all' | 'removed' | 'added' | 'changed'
 type ScheduleIssueFilter = 'all' | IssueSeverity
+
+function coverageAnchor(item: StaffingCoverage) {
+  return `coverage-${item.date}-${item.shift_template_id ?? 'all'}-${item.source}`
+}
 
 type CompareRow = {
   key: string
@@ -579,6 +584,13 @@ export default function SchedulesPage() {
   const [phase, setPhase] = useState<WorkflowPhase>('editing')
   const [complianceResult, setComplianceResult] = useState<CheckComplianceResult | null>(null)
   const [showCompliancePanel, setShowCompliancePanel] = useState(false)
+  const [complianceRun, setComplianceRun] = useState(0)
+  const [locatedIssue, setLocatedIssue] = useState<ComplianceTarget | null>(null)
+  const [pendingIssue, setPendingIssue] = useState<ComplianceTarget | null>(null)
+  const complianceButtonRef = useRef<HTMLButtonElement>(null)
+  const scheduleScrollerRef = useRef<HTMLDivElement>(null)
+  const drawerOpener = useRef<HTMLButtonElement | null>(null)
+  const closingForLocation = useRef(false)
   const [scheduleIssueFilter, setScheduleIssueFilter] = useState<ScheduleIssueFilter>('all')
 
   const violationMap = useMemo(() => {
@@ -598,6 +610,9 @@ export default function SchedulesPage() {
     }
     return map
   }, [complianceResult])
+  const weeklyCoverageIssues = weekDays.reduce((count, day) => (
+    count + (coverageByDate.get(fmtDate(day)) ?? []).filter(isCoverageIssue).length
+  ), 0)
 
   const llmRangeDays = llmPeriodStart && llmPeriodEnd
     ? Math.round((parseDate(llmPeriodEnd).getTime() - parseDate(llmPeriodStart).getTime()) / 86400000) + 1
@@ -820,6 +835,8 @@ export default function SchedulesPage() {
     setPhase('editing')
     setComplianceResult(null)
     setShowCompliancePanel(false)
+    setLocatedIssue(null)
+    setPendingIssue(null)
     setScheduleIssueFilter('all')
   }
 
@@ -834,6 +851,10 @@ export default function SchedulesPage() {
     try {
       const result = await checkCompliance.mutateAsync({ versionId: selectedVersion.id })
       setComplianceResult(result)
+      setComplianceRun((run) => run + 1)
+      setLocatedIssue(null)
+      drawerOpener.current = complianceButtonRef.current
+      closingForLocation.current = false
       setShowCompliancePanel(true)
 
       const hards = result.violations.filter((v) => v.severity === 'hard')
@@ -1271,6 +1292,44 @@ export default function SchedulesPage() {
     || employeesLoading
     || versionsLoading
 
+  const navigateToIssue = (target: ComplianceTarget) => {
+    const date = target.kind === 'coverage' ? target.item.date : target.item.schedule_date
+    closingForLocation.current = true
+    setShowCompliancePanel(false)
+    setWeekStart(startOfWeek(parseDate(date)))
+    setScheduleIssueFilter(target.kind === 'coverage' ? 'all' : target.kind)
+    setLocatedIssue(target)
+    setPendingIssue(target)
+  }
+
+  useEffect(() => {
+    if (!pendingIssue || isBusy || showCompliancePanel) return
+    const frame = requestAnimationFrame(() => {
+      let anchor: HTMLElement | null
+      if (pendingIssue.kind === 'coverage') {
+        anchor = document.getElementById(coverageAnchor(pendingIssue.item))
+          ?? document.getElementById(`schedule-date-${pendingIssue.item.date}`)
+      } else {
+        const { schedule_date: date, employee_pk: employee, shift_template_id: shift } = pendingIssue.item
+        anchor = document.getElementById(`schedule-shift-${employee}-${date}-${shift}`)
+          ?? document.getElementById(`schedule-cell-${employee}-${date}`)
+          ?? document.getElementById(`schedule-date-${date}`)
+      }
+      anchor?.focus({ preventScroll: true })
+      anchor?.scrollIntoView({ block: 'center', inline: 'center' })
+      const scroller = scheduleScrollerRef.current
+      const stickyColumn = scroller?.querySelector('thead th:first-child')
+      if (anchor && scroller && stickyColumn) {
+        const targetLeft = anchor.getBoundingClientRect().left
+        const visibleLeft = stickyColumn.getBoundingClientRect().right + 6
+        // Keep the selected shift label clear of the frozen employee column.
+        if (targetLeft < visibleLeft) scroller.scrollLeft -= visibleLeft - targetLeft
+      }
+      setPendingIssue(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [pendingIssue, isBusy, showCompliancePanel, dateFrom])
+
   return (
     <div className="space-y-6">
       {/* ===== 頁面標題 ===== */}
@@ -1417,6 +1476,7 @@ export default function SchedulesPage() {
             <div className="flex flex-wrap items-center gap-2">
               {/* 合規檢查按鈕 */}
             <Button
+              ref={complianceButtonRef}
               variant="outline"
               size="sm"
               onClick={handleCheckCompliance}
@@ -1517,85 +1577,118 @@ export default function SchedulesPage() {
       </Card>
 
       {/* ===== 合規結果面板 ===== */}
-      {complianceResult && showCompliancePanel && (
+      {complianceResult && (
         <ComplianceResultsPanel
+          key={complianceRun}
           result={complianceResult}
+          open={showCompliancePanel}
+          weekFrom={dateFrom}
+          weekTo={dateTo}
           messageForViolation={complianceMessage}
           onClose={() => setShowCompliancePanel(false)}
-          onNavigate={(date, kind) => {
-            setWeekStart(startOfWeek(parseDate(date)))
-            setScheduleIssueFilter(kind)
-            setShowCompliancePanel(false)
+          onNavigate={navigateToIssue}
+          onRestoreFocus={() => {
+            if (!closingForLocation.current) drawerOpener.current?.focus({ preventScroll: true })
+            closingForLocation.current = false
           }}
         />
+      )}
+      {locatedIssue && (
+        <Button size="sm" className="fixed bottom-4 right-4 z-40 shadow-lg"
+          onClick={(event) => {
+            drawerOpener.current = event.currentTarget
+            setShowCompliancePanel(true)
+          }}>
+          返回問題清單
+        </Button>
       )}
 
       {/* ===== 週排班表 Grid ===== */}
       <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <CardTitle>週排班表</CardTitle>
-            <div className="flex items-center justify-end gap-1 sm:gap-2">
-              <Button variant="outline" size="sm" onClick={prevWeek} aria-label="上一週">
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <WeekDatePicker weekStart={weekStart} onSelectDate={(date) => setWeekStart(startOfWeek(date))} />
-              <Button variant="outline" size="sm" onClick={nextWeek} aria-label="下一週">
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+        <CardHeader className="px-3 py-3 sm:px-4">
+          <div className="space-y-2 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto_auto] lg:items-center lg:gap-x-2 lg:space-y-0">
+            <div className="flex items-center justify-between gap-2 lg:contents">
+              <CardTitle className="whitespace-nowrap lg:col-start-1 lg:row-start-1">週排班表</CardTitle>
+              <div className="flex items-center justify-end gap-1 lg:col-start-3 lg:row-start-1 sm:gap-2">
+                <Button variant="outline" size="sm" onClick={prevWeek} aria-label="上一週">
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <WeekDatePicker weekStart={weekStart} onSelectDate={(date) => setWeekStart(startOfWeek(date))} />
+                <Button variant="outline" size="sm" onClick={nextWeek} aria-label="下一週">
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 lg:contents">
+              {weekIssueCounts.hard + weekIssueCounts.soft > 0 ? (
+                <div className="flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1 lg:col-start-2 lg:row-start-1" aria-label="班次問題篩選">
+                  {([
+                    ['all', '全部班次', weekIssueCounts.hard + weekIssueCounts.soft],
+                    ['hard', '僅看違規', weekIssueCounts.hard],
+                    ['soft', '僅看提醒', weekIssueCounts.soft],
+                  ] as const).map(([value, label, count]) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      size="sm"
+                      variant={scheduleIssueFilter === value ? 'default' : 'ghost'}
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setScheduleIssueFilter(value)}
+                    >
+                      <span className="hidden sm:inline">{label}{value === 'all' ? '' : ` ${count}`}</span>
+                      <span className="sm:hidden">
+                        {value === 'all' ? '全部' : value === 'hard' ? '違規' : '提醒'}{value === 'all' ? '' : ` ${count}`}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              ) : <span className="hidden lg:col-start-2 lg:row-start-1 lg:block" />}
+              {canEditSelectedVersion && (
+                <div className="flex shrink-0 rounded-lg border bg-background p-1 lg:col-start-4 lg:row-start-1" aria-label="拖曳模式">
+                  {([
+                    ['move', '移動', Move],
+                    ['copy', '複製', Copy],
+                  ] as const).map(([value, label, Icon]) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      size="sm"
+                      variant={dragMode === value ? 'secondary' : 'ghost'}
+                      className="h-7 px-2 text-xs"
+                      onClick={() => {
+                        setDragMode(value)
+                        toast({
+                          title: value === 'copy' ? '已切換為複製模式' : '已切換為移動模式',
+                          description: value === 'copy'
+                            ? '拖曳班次會在新位置多排一班，原本的班次保留。'
+                            : '拖曳班次會把它搬到新位置。',
+                        })
+                      }}
+                    >
+                      <Icon className="mr-1 h-3.5 w-3.5" />{label}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {weekIssueCounts.hard + weekIssueCounts.soft > 0 ? (
-              <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1" aria-label="班次問題篩選">
-                {([
-                  ['all', '全部班次', weekIssueCounts.hard + weekIssueCounts.soft],
-                  ['hard', '僅看違規', weekIssueCounts.hard],
-                  ['soft', '僅看提醒', weekIssueCounts.soft],
-                ] as const).map(([value, label, count]) => (
-                  <Button
-                    key={value}
-                    type="button"
-                    size="sm"
-                    variant={scheduleIssueFilter === value ? 'default' : 'ghost'}
-                    className="h-7 px-2 text-xs"
-                    onClick={() => setScheduleIssueFilter(value)}
-                  >
-                    {label}{value === 'all' ? '' : ` ${count}`}
-                  </Button>
-                ))}
-              </div>
-            ) : <span />}
-            {canEditSelectedVersion && (
-              <div className="flex rounded-lg border bg-background p-1" aria-label="拖曳模式">
-                {([
-                  ['move', '移動', Move],
-                  ['copy', '複製', Copy],
-                ] as const).map(([value, label, Icon]) => (
-                  <Button
-                    key={value}
-                    type="button"
-                    size="sm"
-                    variant={dragMode === value ? 'secondary' : 'ghost'}
-                    className="h-7 px-2 text-xs"
-                    onClick={() => {
-                      setDragMode(value)
-                      toast({
-                        title: value === 'copy' ? '已切換為複製模式' : '已切換為移動模式',
-                        description: value === 'copy'
-                          ? '拖曳班次會在新位置多排一班，原本的班次保留。'
-                          : '拖曳班次會把它搬到新位置。',
-                      })
-                    }}
-                  >
-                    <Icon className="mr-1 h-3.5 w-3.5" />{label}
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
+          {complianceResult && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-1.5 text-xs text-muted-foreground">
+              <span>本週班表</span>
+              <span>違規班次 {weekIssueCounts.hard}</span>
+              <span>提醒班次 {weekIssueCounts.soft}</span>
+              <span>人力異常 {weeklyCoverageIssues}</span>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-primary"
+                onClick={(event) => {
+                  drawerOpener.current = event.currentTarget
+                  setShowCompliancePanel(true)
+                }}>
+                查看問題
+              </Button>
+            </div>
+          )}
         </CardHeader>
-        <CardContent>
+        <CardContent className="px-3 pb-3 sm:px-4 sm:pb-4">
           {!orgIdResolved ? (
             <div className="py-16 text-center text-muted-foreground">請先指定機構</div>
           ) : !selectedVersion ? (
@@ -1609,7 +1702,7 @@ export default function SchedulesPage() {
             <p className="mb-2 text-xs text-muted-foreground md:hidden">
               ↔ 左右滑動查看完整一週；員工欄固定在左側。手機請點選格子指派班次。
             </p>
-            <div className="overflow-auto rounded-lg border">
+            <div ref={scheduleScrollerRef} className="overflow-auto rounded-lg border">
               <table className="min-w-[980px] w-full text-sm">
                 <thead className="sticky top-0 bg-background/95 backdrop-blur border-b">
                   <tr>
@@ -1618,11 +1711,11 @@ export default function SchedulesPage() {
                       const date = fmtDate(d)
                       const isClosedDay = weeklyClosedDays.has((d.getDay() + 6) % 7)
                       const holiday = holidayByDate.get(date)
-                      const coverage = coverageByDate.get(date) ?? []
+                      const coverage = (coverageByDate.get(date) ?? []).filter(isCoverageIssue)
                       const plannedShifts = shiftPlanRowsByDate.get(date) ?? []
                       const isUnplannedDay = shiftPlanActive && plannedShifts.length === 0
                       return (
-                      <th key={idx} className={cn(
+                      <th key={idx} id={`schedule-date-${date}`} tabIndex={-1} className={cn(
                         'min-w-36 p-3 text-left align-top',
                         isUnplannedDay && 'bg-muted/60 text-muted-foreground',
                         isClosedDay && 'bg-slate-100/80 dark:bg-slate-900/50',
@@ -1639,12 +1732,13 @@ export default function SchedulesPage() {
                         {coverage.length > 0 && (
                           <div className="mt-2 space-y-1">
                             {coverage.map((item) => (
-                              <div key={`${item.shift_template_id ?? 'all'}-${item.source}`} className={cn(
+                              <div key={coverageAnchor(item)} id={coverageAnchor(item)} tabIndex={-1} className={cn(
                                 'rounded border px-1.5 py-1 text-[10px] font-medium leading-tight',
                                 item.status === 'under' && 'border-rose-200 bg-rose-50 text-rose-700',
                                 item.status === 'over' && item.source !== 'unplanned' && 'border-amber-200 bg-amber-50 text-amber-700',
-                                item.status === 'ok' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
                                 item.source === 'unplanned' && 'border-orange-300 bg-orange-50 text-orange-700',
+                                locatedIssue?.kind === 'coverage' && coverageAnchor(locatedIssue.item) === coverageAnchor(item)
+                                  && 'ring-2 ring-inset ring-primary',
                               )} title={item.source === 'unplanned'
                                 ? '這天的計畫沒有開這個班，是要改計畫還是移走這個人？'
                                 : `已排 ${item.assigned}／最少 ${item.required_min}${item.required_max === null ? '' : `／最多 ${item.required_max}`}`}>
@@ -1701,10 +1795,18 @@ export default function SchedulesPage() {
                         const isVersionBoundary = dayIndex > 0 && ownerVersion?.id !== previousOwner?.id
                         const plannedShiftIds = new Set((shiftPlanRowsByDate.get(date) ?? []).map((row) => row.shift_template))
                         const isUnplannedDay = shiftPlanActive && plannedShiftIds.size === 0
+                        const focusedViolation = locatedIssue && locatedIssue.kind !== 'coverage'
+                          && locatedIssue.item.employee_pk === e.id && locatedIssue.item.schedule_date === date
+                          ? locatedIssue.item : null
+                        const focusedShift = focusedViolation?.shift_template_id
+                        const hasFocusedShift = focusedShift != null
+                          && cellSchedules.some((schedule) => schedule.shift_template.id === focusedShift)
 
                         return (
                           <td
                             key={date}
+                            id={`schedule-cell-${e.id}-${date}`}
+                            tabIndex={-1}
                             className={cn(
                               'p-1.5 align-top transition-colors',
                               !ownerVersion && 'bg-muted/35',
@@ -1714,6 +1816,7 @@ export default function SchedulesPage() {
                               isClosedDay && 'bg-slate-100/70 dark:bg-slate-900/40',
                               isUnplannedDay && 'bg-muted/40',
                               isDragTarget && 'bg-primary/10 outline outline-2 outline-primary/40 rounded-md',
+                              focusedViolation && !hasFocusedShift && 'ring-2 ring-inset ring-primary',
                             )}
                             onDragOver={(ev) => {
                               ev.preventDefault()
@@ -1769,6 +1872,7 @@ export default function SchedulesPage() {
                                       )}
                                     >
                                       <button
+                                        id={`schedule-shift-${e.id}-${date}-${schedule.shift_template.id}`}
                                         type="button"
                                         className={cn(
                                           'relative w-full rounded-md border px-2 py-2 text-left transition hover:shadow-sm',
@@ -1779,6 +1883,7 @@ export default function SchedulesPage() {
                                             : isSoft
                                               ? 'border-amber-400 bg-amber-50 ring-1 ring-amber-300/40'
                                               : `${chip.bg} ${chip.border}`,
+                                          focusedShift === schedule.shift_template.id && 'outline outline-2 -outline-offset-2 outline-primary',
                                         )}
                                         onClick={() => openEditSchedule(schedule)}
                                         title={title || undefined}

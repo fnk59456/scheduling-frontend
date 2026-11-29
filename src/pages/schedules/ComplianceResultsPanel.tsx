@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle, ChevronDown, ShieldAlert } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { ArrowRight, CheckCircle, ChevronDown, ShieldAlert } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import {
   complianceRulePresentations,
@@ -14,13 +14,20 @@ import type { CheckComplianceResult, ComplianceViolation, StaffingCoverage } fro
 
 type Filter = 'all' | IssueSeverity | 'coverage'
 
+export type ComplianceTarget =
+  | { kind: 'coverage'; item: StaffingCoverage }
+  | { kind: IssueSeverity; item: ComplianceViolation }
+
+export function isCoverageIssue(item: StaffingCoverage) {
+  return item.status !== 'ok' || item.source === 'unplanned'
+}
+
 type GroupItem = {
   id: string
   employeeName: string
   date: string
   message: string
-  violation?: ComplianceViolation
-  coverage?: StaffingCoverage
+  target: ComplianceTarget
 }
 
 type Group = {
@@ -64,25 +71,40 @@ function coverageMessage(item: StaffingCoverage) {
 
 export function ComplianceResultsPanel({
   result,
+  open,
+  weekFrom,
+  weekTo,
   messageForViolation,
   onNavigate,
   onClose,
+  onRestoreFocus,
 }: {
   result: CheckComplianceResult
+  open: boolean
+  weekFrom: string
+  weekTo: string
   messageForViolation: (violation: ComplianceViolation) => string
-  onNavigate: (date: string, kind: IssueSeverity) => void
+  onNavigate: (target: ComplianceTarget) => void
   onClose: () => void
+  onRestoreFocus: () => void
 }) {
-  const softRuleTypes = result.soft_rule_types ?? []
-  const hardCount = result.violations.filter((item) => !isSoftViolation(item, softRuleTypes)).length
-  const softCount = result.violations.length - hardCount
-  const underCount = result.coverage.filter((item) => item.status === 'under').length
-  const [filter, setFilter] = useState<Filter>(hardCount > 0 ? 'hard' : softCount > 0 ? 'soft' : 'coverage')
-  const [openGroup, setOpenGroup] = useState<string | null>(null)
+  const [scope, setScope] = useState<'week' | 'all'>('all')
+  const [selectedFilter, setSelectedFilter] = useState<Filter | null>(null)
+  const [selectedGroup, setSelectedGroup] = useState<string | null | undefined>(undefined)
+  const scrollTop = useRef(0)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const restoreList = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node
+    if (node) node.scrollTop = scrollTop.current
+  }, [])
 
   const groups = useMemo<Group[]>(() => {
     const map = new Map<string, Group>()
+    const softRuleTypes = result.soft_rule_types ?? []
+    const inScope = (date: string) => scope === 'all' || (date >= weekFrom && date <= weekTo)
     result.violations.forEach((violation, index) => {
+      if (!inScope(violation.schedule_date)) return
       const kind: IssueSeverity = isSoftViolation(violation, softRuleTypes) ? 'soft' : 'hard'
       const key = `${kind}:${violation.rule}`
       const presentation = violationPresentation(violation, messageForViolation(violation))
@@ -99,12 +121,12 @@ export function ComplianceResultsPanel({
         employeeName: violation.employee_name || violation.employee_code || `員工 #${violation.employee_pk}`,
         date: violation.schedule_date,
         message: presentation.message,
-        violation,
+        target: { kind, item: violation },
       })
       map.set(key, group)
     })
     result.coverage
-      .filter((item) => item.status !== 'ok' || item.source === 'unplanned')
+      .filter((item) => isCoverageIssue(item) && inScope(item.date))
       .forEach((item, index) => {
         const coverageType = coverageKind(item)
         const metadata = coverageMetadata[coverageType]
@@ -115,163 +137,129 @@ export function ComplianceResultsPanel({
           employeeName: item.shift_name || '全日',
           date: item.date,
           message: coverageMessage(item),
-          coverage: item,
+          target: { kind: 'coverage', item },
         })
         map.set(key, group)
       })
-    const rank = { hard: 0, soft: 1, coverage: 2 }
+    const rank = { hard: 0, coverage: 1, soft: 2 }
+    for (const group of map.values()) group.items.sort((a, b) => a.date.localeCompare(b.date))
     return [...map.values()].sort((left, right) => (
       rank[left.kind] - rank[right.kind] || right.items.length - left.items.length
     ))
-  }, [messageForViolation, result.coverage, result.violations, softRuleTypes])
+  }, [messageForViolation, result, scope, weekFrom, weekTo])
 
+  const counts = { all: 0, hard: 0, coverage: 0, soft: 0 }
+  for (const group of groups) {
+    counts[group.kind] += group.items.length
+    counts.all += group.items.length
+  }
+  const filter = selectedFilter ?? (counts.hard ? 'hard' : counts.coverage ? 'coverage' : counts.soft ? 'soft' : 'all')
   const visibleGroups = filter === 'all' ? groups : groups.filter((group) => group.kind === filter)
-  const totalIssues = Math.max(1, groups.reduce((sum, group) => sum + group.items.length, 0))
-  const firstProblem = result.violations.find((item) => !isSoftViolation(item, softRuleTypes))
-    ?? result.violations[0]
-
-  const filterButton = (value: Filter, label: string, count: number) => (
-    <Button
-      key={value}
-      type="button"
-      size="sm"
-      variant={filter === value ? 'default' : 'outline'}
-      onClick={() => setFilter(value)}
-    >
-      {label} {count}
-    </Button>
-  )
+  const openGroup = selectedGroup === undefined ? visibleGroups[0]?.key : selectedGroup
 
   return (
-    <Card className="border-destructive/20">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5 text-destructive" />
-          違規提醒
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            { label: '人力不足班次', count: underCount, value: 'coverage' as Filter },
-            { label: '合規違規', count: hardCount, value: 'hard' as Filter },
-            { label: '注意提醒', count: softCount, value: 'soft' as Filter },
-          ].map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              className={cn(
-                'rounded-lg border p-3 text-left transition hover:bg-muted/50',
-                item.count === 0 && 'border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20',
-              )}
-              onClick={() => setFilter(item.value)}
-            >
-              <span className="text-xs text-muted-foreground">{item.label}</span>
-              <span className={cn('mt-1 block text-2xl font-bold', item.count === 0 ? 'text-emerald-700' : 'text-foreground')}>
-                {item.count === 0 ? '沒有問題' : item.count}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {groups.length > 0 && (
-          <div>
-            <p className="mb-2 text-xs font-medium text-muted-foreground">問題類型分布</p>
-            <div className="flex h-3 overflow-hidden rounded-full bg-muted">
-              {groups.map((group, index) => (
-                <div
-                  key={group.key}
-                  className={cn(
-                    group.kind === 'hard' && ['bg-rose-700', 'bg-rose-600', 'bg-rose-500'][index % 3],
-                    group.kind === 'soft' && ['bg-amber-600', 'bg-amber-500', 'bg-amber-400'][index % 3],
-                    group.kind === 'coverage' && ['bg-slate-600', 'bg-slate-500', 'bg-slate-400'][index % 3],
-                  )}
-                  style={{ width: `${Math.max(2, (group.items.length / totalIssues) * 100)}%` }}
-                  title={`${group.title}：${group.items.length} 筆`}
-                />
-              ))}
-            </div>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose() }}>
+      <DialogContent
+        className="inset-y-0 left-auto right-0 flex h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 border-0 p-0 sm:rounded-none md:max-w-lg md:border-l"
+        onOpenAutoFocus={(event) => { event.preventDefault(); titleRef.current?.focus({ preventScroll: true }) }}
+        onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus() }}
+      >
+        <header className="shrink-0 border-b px-4 py-4 sm:px-5">
+          <DialogTitle ref={titleRef} tabIndex={-1} className="flex items-center gap-2 pr-8 outline-none">
+            <ShieldAlert className="h-5 w-5 text-destructive" />
+            違規提醒
+          </DialogTitle>
+          <DialogDescription className="mt-2">選擇問題明細即可定位班表。</DialogDescription>
+          <div className="mt-4 flex flex-wrap gap-1.5" aria-label="檢查範圍">
+            {([['week', '本週'], ['all', '整個檢查範圍']] as const).map(([value, label]) => (
+              <Button key={value} size="sm" variant={scope === value ? 'secondary' : 'ghost'}
+                aria-pressed={scope === value} onClick={() => {
+                  setScope(value)
+                  setSelectedFilter(null)
+                  setSelectedGroup(undefined)
+                  scrollTop.current = 0
+                  if (listRef.current) listRef.current.scrollTop = 0
+                }}>
+                {label}
+              </Button>
+            ))}
           </div>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          {filterButton('all', '全部', groups.reduce((sum, group) => sum + group.items.length, 0))}
-          {filterButton('hard', '違規', hardCount)}
-          {filterButton('soft', '提醒', softCount)}
-          {filterButton('coverage', '人力', groups.filter((group) => group.kind === 'coverage').reduce((sum, group) => sum + group.items.length, 0))}
-        </div>
-
-        {visibleGroups.length === 0 ? (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">
-            <CheckCircle className="h-4 w-4" />這個分類沒有問題
+          <div className="mt-2 flex flex-wrap gap-1.5" aria-label="問題分類">
+            {([['all', '全部'], ['hard', '違規'], ['coverage', '人力異常'], ['soft', '提醒']] as const).map(([value, label]) => (
+              <Button key={value} size="sm" variant={filter === value ? 'default' : 'outline'}
+                aria-pressed={filter === value} onClick={() => {
+                  setSelectedFilter(value)
+                  setSelectedGroup(undefined)
+                  scrollTop.current = 0
+                  if (listRef.current) listRef.current.scrollTop = 0
+                }}>
+                {label} {counts[value]}
+              </Button>
+            ))}
           </div>
-        ) : (
-          <div className="space-y-2">
-            {visibleGroups.map((group) => {
-              const isOpen = openGroup === group.key
-              return (
-                <div key={group.key} className="overflow-hidden rounded-lg border">
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/40"
-                    onClick={() => setOpenGroup(isOpen ? null : group.key)}
-                  >
-                    <span className={cn(
-                      'h-2.5 w-2.5 rounded-full',
-                      group.kind === 'hard' ? 'bg-destructive' : group.kind === 'soft' ? 'bg-amber-500' : 'bg-slate-500',
-                    )} />
-                    <span className="font-medium">{group.title}</span>
-                    <Badge variant="secondary" className="ml-auto">{group.items.length} 筆</Badge>
-                    <ChevronDown className={cn('h-4 w-4 transition', isOpen && 'rotate-180')} />
-                  </button>
-                  {isOpen && (
-                    <div className="space-y-4 border-t bg-muted/10 px-4 py-4">
-                      <div className="grid gap-3 text-sm md:grid-cols-2">
-                        <div><p className="text-xs font-medium text-muted-foreground">說明</p><p className="mt-1">{group.description}</p></div>
-                        <div><p className="text-xs font-medium text-muted-foreground">智慧修正方向</p><p className="mt-1">{group.suggestion}</p></div>
-                      </div>
-                      <div className="space-y-2">
-                        {group.items.slice(0, 30).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="block w-full rounded-md border bg-background px-3 py-2 text-left text-sm hover:border-primary/50"
-                            onClick={() => {
-                              if (group.kind === 'coverage') return
-                              onNavigate(item.date, group.kind)
-                            }}
-                          >
-                            <span className="font-medium">{item.employeeName} · {item.date}</span>
-                            <span className="mt-0.5 block text-muted-foreground">{item.message}</span>
-                          </button>
-                        ))}
-                        {group.items.length > 30 && (
-                          <p className="text-xs text-muted-foreground">
-                            還有 {group.items.length - 30} 筆沒有列出；到班表用「僅看違規／提醒」逐週處理會比較快。
-                          </p>
-                        )}
-                      </div>
+        </header>
+
+        <div
+          className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4 sm:px-5"
+          aria-label="問題明細"
+          ref={restoreList}
+          onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}
+        >
+          {visibleGroups.length === 0 && (
+            <p className="flex items-center gap-2 p-2 text-sm text-muted-foreground">
+              <CheckCircle className="h-4 w-4" />
+              {counts.all === 0 ? '這個範圍沒有檢查問題' : '這個分類沒有問題'}
+            </p>
+          )}
+          {visibleGroups.map((group) => {
+            const isOpen = openGroup === group.key
+            return (
+              <section key={group.key} className="overflow-hidden rounded-lg border">
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-3 text-left hover:bg-muted/40"
+                  aria-expanded={isOpen} onClick={() => setSelectedGroup(isOpen ? null : group.key)}>
+                  <span className={cn(
+                    'h-2.5 w-2.5 shrink-0 rounded-full',
+                    group.kind === 'hard' ? 'bg-destructive' : group.kind === 'soft' ? 'bg-amber-500' : 'bg-slate-500',
+                  )} />
+                  <span className="text-sm font-medium">{group.title}</span>
+                  <Badge variant="secondary" className="ml-auto shrink-0">{group.items.length} 筆</Badge>
+                  <ChevronDown className={cn('h-4 w-4 shrink-0', isOpen && 'rotate-180')} />
+                </button>
+                {isOpen && (
+                  <div className="border-t">
+                    <div className="space-y-1 bg-muted/40 p-3 text-xs text-muted-foreground">
+                      <p>{group.description}</p>
+                      <p><span className="font-medium text-foreground">處理建議　</span>{group.suggestion}</p>
                     </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-
-        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
-          <Button variant="outline" onClick={onClose}>關閉</Button>
-          <Button
-            disabled={!firstProblem}
-            onClick={() => firstProblem && onNavigate(
-              firstProblem.schedule_date,
-              isSoftViolation(firstProblem, softRuleTypes) ? 'soft' : 'hard',
-            )}
-          >
-            <AlertTriangle className="mr-2 h-4 w-4" />在班表上查看
-          </Button>
+                    <ul className="divide-y">
+                      {group.items.map(({ id, employeeName, date, message, target }) => (
+                        <li key={id}>
+                          <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/40"
+                            onClick={() => {
+                              if (listRef.current) scrollTop.current = listRef.current.scrollTop
+                              onNavigate(target)
+                            }}>
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-medium">{date} · {employeeName}</span>
+                              <span className="mt-0.5 block text-xs text-muted-foreground">{message}</span>
+                              {target.kind !== 'coverage' && target.item.related_dates.some((day) => day !== date) && (
+                                <span className="mt-0.5 block text-xs text-muted-foreground">
+                                  相關日期 {target.item.related_dates.filter((day) => day !== date).join('、')}
+                                </span>
+                              )}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1 text-xs text-primary">定位 <ArrowRight className="h-3.5 w-3.5" /></span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )
+          })}
         </div>
-      </CardContent>
-    </Card>
+      </DialogContent>
+    </Dialog>
   )
 }

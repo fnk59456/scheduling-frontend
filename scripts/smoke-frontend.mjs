@@ -19,7 +19,7 @@ const checks = [
   ['班表提供違規與提醒篩選', schedules.includes('僅看違規') && schedules.includes('僅看提醒')],
   ['班次卡顯示問題數量', schedules.includes('>!{issues.length}</span>')],
   ['班次詳情提供合規診斷', schedules.includes('班次合規診斷')],
-  ['合規面板提供分類、分布與班表導航', compliancePanel.includes('問題類型分布') && compliancePanel.includes('在班表上查看')],
+  ['合規抽屜提供範圍、分類與逐筆班表定位', ['整個檢查範圍', '人力異常', 'onNavigate(target)'].every((marker) => compliancePanel.includes(marker))],
   ['所有交辦的合規規則都有固定說明', [
     'max_daily_hours', 'max_daily_total_hours', 'min_rest_hours', 'max_weekly_hours',
     'max_consecutive_days', 'weekly_rest_days', 'holiday_scheduling',
