@@ -6,7 +6,7 @@ import {
   CheckCircle, Clock, ShieldCheck, ArrowRight, AlertTriangle,
   CalendarDays, Download, FileCheck2, GitCompareArrows, MinusCircle,
   CalendarRange, PencilLine, PlusCircle, Sparkles,
-  Copy, Move, Users,
+  Copy, Move, Users, Search, X,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -69,6 +69,14 @@ import { ComplianceResultsPanel, isCoverageIssue, type ComplianceTarget } from '
 import { ReplacementCandidatesDialog } from './ReplacementCandidatesDialog'
 import { ScheduleIssueTooltip } from './ScheduleIssueTooltip'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import {
+  buildDailyHeadcount,
+  dayOffInferenceNote,
+  dayOffLabels,
+  inferWeeklyDaysOff,
+  matchesEmployeeQuery,
+  type DayOffKind,
+} from '@/lib/rosterInsights'
 import {
   immediateIssueSuggestions,
   issueFromViolation,
@@ -691,6 +699,45 @@ export default function SchedulesPage() {
     }
     return violation.rule_label
   }
+
+  // ===== 班表搜尋／每日人數／例假休息日推算 =====
+  const [employeeQuery, setEmployeeQuery] = useState('')
+  const visibleEmployees = useMemo(() => employees.filter((employee) => matchesEmployeeQuery({
+    employee_id: employee.employee_id,
+    position: employee.position,
+    names: [employee.user_name, `${employee.user.first_name} ${employee.user.last_name}`, employee.user.username],
+  }, employeeQuery)), [employeeQuery, employees])
+
+  const weekDates = useMemo(() => weekDays.map(fmtDate), [weekDays])
+  const dailyHeadcount = useMemo(() => buildDailyHeadcount({
+    dates: weekDates,
+    schedules,
+    planRowsByDate: shiftPlanRowsByDate,
+    shiftOrder: new Map(templates.map((template) => [template.id, template.start_time])),
+  }), [schedules, shiftPlanRowsByDate, templates, weekDates])
+
+  const daysOffByEmployee = useMemo(() => {
+    const map = new Map<number, Map<string, DayOffKind>>()
+    if (!selectedVersion) return map
+    const inPeriod = weekDates.filter((date) => (
+      (!selectedVersion.period_start || date >= selectedVersion.period_start)
+      && (!selectedVersion.period_end || date <= selectedVersion.period_end)
+    ))
+    const holidayDates = new Set(inPeriod.filter((date) => holidayByDate.has(date)))
+    for (const employee of employees) {
+      const workedDates = new Set<string>()
+      const leaveDates = new Set<string>()
+      for (const date of inPeriod) {
+        const cell = scheduleByEmployeeDate.get(`${employee.id}:${date}`) ?? []
+        if (cell.some((schedule) => schedule.status !== 'cancelled' && schedule.status !== 'leave')) workedDates.add(date)
+        if (cell.some((schedule) => schedule.status === 'leave') || approvedLeaveFor(leaveDateMap, employee.id, date).length > 0) {
+          leaveDates.add(date)
+        }
+      }
+      map.set(employee.id, inferWeeklyDaysOff({ dates: inPeriod, workedDates, leaveDates, holidayDates }))
+    }
+    return map
+  }, [employees, holidayByDate, leaveDateMap, scheduleByEmployeeDate, selectedVersion, weekDates])
 
   const scheduleIssuesById = useMemo(() => {
     const map = new Map<number, ScheduleIssue[]>()
@@ -1325,6 +1372,8 @@ export default function SchedulesPage() {
 
   const navigateToIssue = (target: ComplianceTarget) => {
     const date = target.kind === 'coverage' ? target.item.date : target.item.schedule_date
+    // 搜尋可能把要定位的員工藏起來，定位前先清掉
+    setEmployeeQuery('')
     closingForLocation.current = true
     setShowCompliancePanel(false)
     setWeekStart(startOfWeek(parseDate(date)))
@@ -1716,6 +1765,30 @@ export default function SchedulesPage() {
               )}
             </div>
           </div>
+          {selectedVersion && employees.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={employeeQuery}
+                  onChange={(event) => setEmployeeQuery(event.target.value)}
+                  placeholder="搜尋員工姓名、編號或職位"
+                  aria-label="搜尋班表員工"
+                  className="h-8 pl-8 pr-8 text-sm"
+                />
+                {employeeQuery && (
+                  <button type="button" aria-label="清除搜尋"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    onClick={() => setEmployeeQuery('')}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              {employeeQuery && (
+                <span className="text-xs text-muted-foreground">顯示 {visibleEmployees.length} / {employees.length} 位員工</span>
+              )}
+            </div>
+          )}
           {complianceResult && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-1.5 text-xs text-muted-foreground">
               <span>本週班表</span>
@@ -1808,7 +1881,49 @@ export default function SchedulesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {employees.map((e) => (
+                  <tr className="border-b bg-muted/30" aria-label="每日排班人數">
+                    <td className="sticky left-0 z-20 bg-muted p-3 align-top">
+                      <div className="text-sm font-medium">當日人數</div>
+                      <div className="text-[11px] text-muted-foreground">{shiftPlanActive ? '已排／需求' : '已排人數'}</div>
+                    </td>
+                    {weekDates.map((date) => {
+                      const headcount = dailyHeadcount.get(date)
+                      return (
+                        <td key={date} className="p-1.5 align-top" data-testid={`headcount-${date}`}>
+                          <div className={cn(
+                            'text-sm font-semibold',
+                            headcount?.status === 'under' && 'text-rose-700',
+                            headcount?.status === 'over' && 'text-amber-700',
+                          )}>
+                            {headcount?.people ?? 0} 人
+                          </div>
+                          <div className="mt-0.5 space-y-0.5">
+                            {(headcount?.shifts ?? []).map((item) => {
+                              const under = item.required != null && item.assigned < item.required
+                              const over = item.max != null && item.assigned > item.max
+                              return (
+                                <div key={item.shiftTemplateId} className={cn(
+                                  'text-[11px] leading-tight text-muted-foreground',
+                                  under && 'font-medium text-rose-700',
+                                  over && 'font-medium text-amber-700',
+                                )} title={under ? '人力不足' : over ? `超過上限 ${item.max}` : undefined}>
+                                  {item.name} {item.assigned}{item.required != null ? `/${item.required}` : ''}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                  {visibleEmployees.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
+                        找不到符合「{employeeQuery}」的員工
+                      </td>
+                    </tr>
+                  )}
+                  {visibleEmployees.map((e) => (
                     <tr key={e.id} className="border-b last:border-b-0 hover:bg-muted/20">
                       <td className="sticky left-0 z-20 bg-background p-3 pr-10 align-top">
                         <div className="flex items-center gap-2">
@@ -1836,6 +1951,7 @@ export default function SchedulesPage() {
                         const key = `${e.id}:${date}`
                         const cellSchedules = scheduleByEmployeeDate.get(key) ?? []
                         const cellLeaves = approvedLeaveFor(leaveDateMap, e.id, date)
+                        const dayOff = daysOffByEmployee.get(e.id)?.get(date)
                         const needsLeaveOverlay = cellLeaves.length > 0
                           && !cellSchedules.some((schedule) => schedule.status === 'leave')
                         const isDragTarget = dragOver?.employeeId === e.id && dragOver?.date === date
@@ -1998,12 +2114,26 @@ export default function SchedulesPage() {
                                   !ownerVersion && 'border-muted-foreground/25 bg-muted/20 hover:border-amber-400 hover:bg-amber-50',
                                   ownerVersion && !isSelectedOwner && 'border-blue-200 bg-blue-50/30 hover:border-blue-400 hover:bg-blue-50',
                                   hasConflict && 'border-destructive/40 bg-destructive/5 text-destructive',
+                                  dayOff === 'regular' && 'border-rose-200 bg-rose-50/70 dark:bg-rose-950/20',
+                                  dayOff === 'rest' && 'border-amber-200 bg-amber-50/60 dark:bg-amber-950/20',
+                                  dayOff === 'holiday' && 'border-amber-300 bg-amber-50/80 dark:bg-amber-950/20',
                                   isDragTarget && 'border-primary border-solid bg-primary/5',
                                 )}
                                 onClick={() => {
                                   openCreateScheduleAt(e.id, d)
                                 }}
+                                title={dayOff === 'holiday'
+                                  ? `${dayOffLabels.holiday}${holidayByDate.get(date)?.name ? `：${holidayByDate.get(date)?.name}` : ''}`
+                                  : dayOff ? `${dayOffLabels[dayOff]}（推算）\n${dayOffInferenceNote}` : undefined}
                               >
+                                {dayOff && !isDragTarget && (
+                                  <span data-day-off={dayOff} className={cn(
+                                    'mb-1 block text-[11px] font-medium',
+                                    dayOff === 'regular' ? 'text-rose-700' : 'text-amber-700',
+                                  )}>
+                                    {dayOffLabels[dayOff]}
+                                  </span>
+                                )}
                                 {isDragTarget
                                   ? <span className="font-medium text-primary">放置於此</span>
                                   : canEditSelectedVersion
