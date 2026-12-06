@@ -11,6 +11,8 @@ const scheduleHooks = read('src/hooks/useSchedules.ts')
 const overtimeApi = read('src/api/endpoints/overtime.ts')
 const overtimeHooks = read('src/hooks/useOvertime.ts')
 const issueTooltip = read('src/pages/schedules/ScheduleIssueTooltip.tsx')
+const rosterInsights = read('src/lib/rosterInsights.ts')
+const dashboard = read('src/pages/DashboardPage.tsx')
 
 const checks = [
   ['簽核總表使用員工編號自然排序', approval.includes("localeCompare(b.employee_id, 'zh-TW', { numeric: true })")],
@@ -50,6 +52,16 @@ const checks = [
   // ===== 合規補強（參考競品） =====
   ['班次卡滑過顯示問題', issueTooltip.includes('點一下查看處理建議') && schedules.includes('<ScheduleIssueTooltip')],
   ['合規面板可重新檢查與下載', compliancePanel.includes('重新檢查') && compliancePanel.includes('下載錯誤訊息')],
+  // ===== 2026-12 競品對照第一批 =====
+  ['班表可搜尋員工', schedules.includes('搜尋員工姓名、編號或職位') && schedules.includes('visibleEmployees.map((e)')],
+  ['定位問題前清除搜尋', schedules.includes("setEmployeeQuery('')")],
+  ['班表有每日人數列', schedules.includes('當日人數') && schedules.includes('buildDailyHeadcount')],
+  // ===== 2026-12 儀表板改用真實資料 =====
+  ['儀表板不再使用假資料', !/mock|NT\$ 23,480|2026\/W17|台北中山店/.test(dashboard)],
+  ['儀表板資料走 hook', dashboard.includes('useDashboardData(now)') && !dashboard.includes('apiClient')],
+  ['儀表板依角色顯示（員工看不到主管資料、加班限管理者）', dashboard.includes('!isSupervisor ?') && dashboard.includes('...(isManager ?')],
+  ['儀表板未打卡只算已開班', dashboard.includes('summarizeTodayAttendance')],
+  ['例假／休息日推算並標示為推算', rosterInsights.includes('inferWeeklyDaysOff') && schedules.includes('（推算）')],
 ]
 
 let failed = 0
