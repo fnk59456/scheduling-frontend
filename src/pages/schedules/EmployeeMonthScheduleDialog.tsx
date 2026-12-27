@@ -78,7 +78,7 @@ function startOfWeek(date: Date) {
 function employeeName(employee: EmployeeListItem) {
   return employee.user_name
     || `${employee.user.first_name} ${employee.user.last_name}`.trim()
-    || employee.user.username
+    || employee.employee_id
 }
 
 function sanitizeFilename(value: string) {

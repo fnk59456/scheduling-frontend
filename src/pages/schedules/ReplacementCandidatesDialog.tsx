@@ -10,9 +10,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
 import { useApplyReplacement, useReplacementCandidates } from '@/hooks/useSchedules'
 import { toast } from '@/hooks/use-toast'
 import { parseApiErrorMessage } from '@/api/errors'
+import { replacementSuccessToast } from '@/lib/replacementMessages'
 import { cn } from '@/lib/utils'
 import type {
   ReplacementCandidate,
@@ -71,7 +73,6 @@ export function ReplacementCandidatesDialog({
 
   const submit = async (candidate: ReplacementCandidate) => {
     if (!data || !versionId) return
-    const name = candidate.employee.name || candidate.employee.employee_id
     try {
       if (data.mode === 'replace' && data.replacing) {
         await apply.mutateAsync({ mode: 'replace', scheduleId: data.replacing.schedule_id, employeeId: candidate.employee.id })
@@ -88,13 +89,7 @@ export function ReplacementCandidatesDialog({
     } catch {
       return // 錯誤提示由 useApplyReplacement 處理
     }
-    const notices = candidate.status === 'blocked' ? candidate.blockers : candidate.warnings
-    toast({
-      title: data.mode === 'replace' ? `已換成 ${name}` : `已排入 ${name}`,
-      description: notices.length
-        ? `請留意：${notices.map((item) => item.message).join('；')}`
-        : '班表已更新。',
-    })
+    toast(replacementSuccessToast(data, candidate))
     setConfirming(null)
     onOpenChange(false)
     onApplied?.()
@@ -106,22 +101,21 @@ export function ReplacementCandidatesDialog({
 
   const renderCandidate = (candidate: ReplacementCandidate) => {
     const { employee } = candidate
-    const reasons = candidate.reasons.slice(0, 2)
     const issues = candidate.status === 'warning' ? candidate.warnings : candidate.status === 'blocked' ? candidate.blockers : []
     return (
       <li key={employee.id} className="flex items-start gap-3 px-3 py-2.5">
         <div className="min-w-0 flex-1 text-sm">
-          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="font-medium">{employee.name || employee.employee_id}</span>
             <span className="text-xs text-muted-foreground">（{employee.employee_id}）</span>
             {employee.position && <span className="text-xs text-muted-foreground">{employee.position}</span>}
             {!candidate.same_branch && employee.branch_name && (
               <Badge variant="outline" className="h-5 px-1.5 text-[10px]">{employee.branch_name}</Badge>
             )}
-          </p>
-          {reasons.map((reason) => (
-            <p key={reason} className="mt-0.5 text-xs text-muted-foreground">{reason}</p>
-          ))}
+          </div>
+          {candidate.reasons.length > 0 && (
+            <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{candidate.reasons.join('・')}</p>
+          )}
           {issues.map((issue) => (
             <p key={`${issue.code}:${issue.message}`} className={cn(
               'mt-0.5 text-xs',
@@ -134,7 +128,7 @@ export function ReplacementCandidatesDialog({
             本週 {fmtHours(candidate.week_hours_before)} → {fmtHours(candidate.week_hours_after)}／{fmtHours(candidate.agreed_hours_per_week)} 小時
           </p>
         </div>
-        {canApply && (
+        {canApply && candidate.assignable !== false && (
           <Button
             type="button"
             size="sm"
@@ -155,7 +149,6 @@ export function ReplacementCandidatesDialog({
 
   const renderSection = (status: ReplacementCandidateStatus) => {
     const list = grouped[status]
-    if (list.length === 0) return null
     const meta = sectionMeta[status]
     const collapsible = status === 'blocked'
     const expanded = !collapsible || showBlocked
@@ -174,7 +167,7 @@ export function ReplacementCandidatesDialog({
             {meta.title}（{list.length}）
           </h3>
         )}
-        {expanded && <ul className="divide-y border-t">{list.map(renderCandidate)}</ul>}
+        {expanded && list.length > 0 && <ul className="divide-y border-t">{list.map(renderCandidate)}</ul>}
       </section>
     )
   }
@@ -205,7 +198,7 @@ export function ReplacementCandidatesDialog({
               </div>
             )}
             {data && !canApply && (
-              <p className="text-xs text-muted-foreground">這張班表已簽核或發布，只能查看人選；要套用請先取消簽核。</p>
+              <p className="text-xs text-muted-foreground">這張班表不是草稿，只能查看人選；要調整請先取消簽核。</p>
             )}
           </header>
 
@@ -236,19 +229,21 @@ export function ReplacementCandidatesDialog({
                   </p>
                 )}
 
-                {data.summary.total === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    {data.scope === 'branch' ? '這個分店沒有其他在職員工可以排' : '這個機構沒有其他在職員工可以排'}
+                {(['recommended', 'warning', 'blocked'] as const).map(renderSection)}
+                {data.summary.total === 0 && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    {data.scope === 'branch' ? '這個分店沒有其他在職員工可以排' : '沒有其他在職員工可以排'}
                   </p>
-                ) : (
-                  (['recommended', 'warning', 'blocked'] as const).map(renderSection)
                 )}
 
-                {data.scope === 'branch' && !includeOtherBranches && (
-                  <Button type="button" variant="outline" size="sm" className="w-full"
-                    onClick={() => { setIncludeOtherBranches(true); setShowBlocked(false) }}>
+                {data.version_branch != null && (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-sm">
                     也看其他分店的人
-                  </Button>
+                    <Switch
+                      checked={data.include_other_branches}
+                      onCheckedChange={(value) => { setIncludeOtherBranches(value); setShowBlocked(false) }}
+                    />
+                  </label>
                 )}
               </>
             )}
@@ -266,9 +261,9 @@ export function ReplacementCandidatesDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-600" />
-              確定要排 {confirming?.employee.name || confirming?.employee.employee_id}？
+              不建議排 {confirming?.employee.name || confirming?.employee.employee_id}
             </DialogTitle>
-            <DialogDescription>系統不建議這個人選，原因如下：</DialogDescription>
+            <DialogDescription>原因如下，仍可手動排入：</DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {confirming?.blockers.map((item) => <li key={`${item.code}:${item.message}`}>{item.message}</li>)}

@@ -87,7 +87,7 @@ export default function ShiftTemplatesPage() {
     const newItem: ShiftEmployeePriority = {
       id: 0,
       employee: emp.id,
-      employee_name: emp.user_name || emp.user.username,
+      employee_name: emp.user_name || emp.employee_id,
       priority_rank: priorityItems.length + 1,
       max_extra_shifts: null,
     }
@@ -282,7 +282,7 @@ export default function ShiftTemplatesPage() {
                     .filter((e) => !priorityItems.some((x) => x.employee === e.id))
                     .map((e) => (
                       <SelectItem key={e.id} value={String(e.id)}>
-                        {e.user_name || e.user.username} · {e.employee_id}
+                        {e.user_name || e.employee_id} · {e.employee_id}
                       </SelectItem>
                     ))}
                 </SelectContent>

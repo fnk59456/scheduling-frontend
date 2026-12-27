@@ -109,7 +109,7 @@ function buildMonthSections(dateFrom: string, dateTo: string): MonthSection[] {
 
 function employeeName(employee: EmployeeListItem) {
   const fullName = `${employee.user.first_name} ${employee.user.last_name}`.trim()
-  return employee.user_name || fullName || employee.user.username || employee.employee_id
+  return employee.user_name || fullName || employee.employee_id
 }
 
 function groupSchedulesByEmployee(

@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { useCreateEmployee, useDeleteEmployee, useUpdateEmployee } from '@/hooks/useEmployees'
 import { useBranches, useOrganizations } from '@/hooks/useOrganizations'
+import { employeeFieldErrors, type EmployeeFieldErrors } from '@/lib/employeeFormErrors'
 import type { ContractType, Employee, PayType } from '@/types/employee'
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
 }
 
 const emptyForm = {
-  username: '', email: '', password: '', first_name: '', last_name: '',
+  email: '', first_name: '', last_name: '',
   employee_id: '', organization: '', branch: '', position: '',
   contract_type: 'full_time' as ContractType,
   pay_type: 'monthly' as PayType,
@@ -66,10 +67,12 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
   const [form, setForm] = useState(emptyForm)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [hireDateNote, setHireDateNote] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<EmployeeFieldErrors>({})
 
   useEffect(() => {
     if (!open) return
     setHireDateNote('')
+    setFieldErrors({})
 
     if (!employee) {
       setForm(emptyForm)
@@ -77,9 +80,7 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
     }
 
     setForm({
-      username: employee.user.username ?? '',
       email: employee.user.email ?? '',
-      password: '',
       first_name: employee.user.first_name ?? '',
       last_name: employee.user.last_name ?? '',
       employee_id: employee.employee_id ?? '',
@@ -93,7 +94,10 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
     })
   }, [open, employee])
 
-  const set = (key: string, val: string) => setForm((p) => ({ ...p, [key]: val }))
+  const set = (key: string, val: string) => {
+    setForm((p) => ({ ...p, [key]: val }))
+    setFieldErrors((p) => (key in p ? { ...p, [key]: undefined } : p))
+  }
 
   // 逐字輸入年份時（2→20→202→2021）中途值也會 < 1911，所以等離開欄位才換算
   const normalizeHireDate = () => {
@@ -125,16 +129,13 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const userPayload: any = {
-      username: form.username,
-      email: form.email,
-      first_name: form.first_name,
-      last_name: form.last_name,
-    }
-    if (!isEdit || form.password) userPayload.password = form.password
-
+    // 員工不登入系統：帳號與密碼由後端處理，前端不送（後端 2026-12-26 起這兩欄選填）
     const payload: any = {
-      user: userPayload,
+      user: {
+        email: form.email.trim(),
+        first_name: form.first_name,
+        last_name: form.last_name,
+      },
       employee_id: form.employee_id,
       position: form.position,
       contract_type: form.contract_type,
@@ -147,10 +148,16 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
     if (form.organization) payload.organization = Number(form.organization)
     if (form.branch) payload.branch = Number(form.branch)
 
-    if (isEdit && employee) {
-      await updateEmployee.mutateAsync({ id: employee.id, data: payload })
-    } else {
-      await createEmployee.mutateAsync(payload)
+    setFieldErrors({})
+    try {
+      if (isEdit && employee) {
+        await updateEmployee.mutateAsync({ id: employee.id, data: payload })
+      } else {
+        await createEmployee.mutateAsync(payload)
+      }
+    } catch (error) {
+      setFieldErrors(employeeFieldErrors(error)) // toast 由 hook 處理；表單保持開啟
+      return
     }
     onOpenChange(false)
     setForm(emptyForm)
@@ -179,7 +186,7 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{isEdit ? '編輯員工' : '新增員工'}</DialogTitle>
-          <DialogDescription>{isEdit ? '更新員工基本資料與帳號設定' : '填寫員工基本資料以建立新的員工帳號'}</DialogDescription>
+          <DialogDescription>{isEdit ? '更新員工基本資料' : '填寫員工基本資料以建立新的員工'}</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -195,24 +202,16 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
           </div>
 
           <div className="space-y-1.5">
-            <Label>帳號</Label>
-            <Input value={form.username} onChange={(e) => set('username', e.target.value)} placeholder="使用者帳號" required />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Email</Label>
-            <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="email@example.com" required />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>密碼</Label>
-            <Input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} placeholder={isEdit ? '留空則不變更密碼' : '設定密碼'} required={!isEdit} />
+            <Label>Email（選填）</Label>
+            <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="email@example.com" aria-invalid={!!fieldErrors.email} />
+            {fieldErrors.email && <p className="text-xs text-destructive">{fieldErrors.email}</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>員工編號</Label>
-              <Input value={form.employee_id} onChange={(e) => set('employee_id', e.target.value)} placeholder="EMP001" required />
+              <Input value={form.employee_id} onChange={(e) => set('employee_id', e.target.value)} placeholder="EMP001" required aria-invalid={!!fieldErrors.employee_id} />
+              {fieldErrors.employee_id && <p className="text-xs text-destructive">{fieldErrors.employee_id}</p>}
             </div>
             <div className="space-y-1.5">
               <Label>職位</Label>
@@ -235,6 +234,7 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
                   )}
                 </SelectContent>
               </Select>
+              {fieldErrors.organization && <p className="text-xs text-destructive">{fieldErrors.organization}</p>}
               {orgsIsError && (
                 <p className="text-xs text-destructive mt-1">
                   無法載入機構清單：{(orgsError as any)?.message || '請確認登入狀態與後端服務'}
@@ -308,6 +308,7 @@ export function EmployeeFormDialog({ open, onOpenChange, employee, onDeleted }: 
                 max={hireDateMax()}
                 required
               />
+              {fieldErrors.hire_date && <p className="text-xs text-destructive">{fieldErrors.hire_date}</p>}
               <p className={hireDateNote ? 'min-h-9 text-xs text-amber-700' : 'min-h-9 text-xs text-muted-foreground'}>
                 {hireDateNote || '例如 2021/01/01；若輸入民國年，離開欄位後會自動換算。'}
               </p>

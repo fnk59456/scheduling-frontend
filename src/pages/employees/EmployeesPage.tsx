@@ -61,7 +61,7 @@ export default function EmployeesPage() {
       title: '姓名',
       sortable: true,
       render: (row) => {
-        const name = row.user_name || `${row.user.first_name} ${row.user.last_name}`.trim() || row.user.username
+        const name = row.user_name || `${row.user.first_name} ${row.user.last_name}`.trim() || row.employee_id
         const avatarColor = AVATAR_COLORS[row.id % AVATAR_COLORS.length]
         return (
           <div className="flex items-center gap-2.5">
@@ -183,7 +183,7 @@ export default function EmployeesPage() {
             data={employees}
             loading={isLoading}
             searchPlaceholder="搜尋員工姓名、編號、Email..."
-            searchKeys={['user_name', 'user_email', 'user.username', 'employee_id', 'position']}
+            searchKeys={['user_name', 'user_email', 'employee_id', 'position']}
             emptyMessage="沒有符合條件的員工"
             mobileScrollHint="左右滑動查看完整員工資料；員工編號會固定在左側"
             onRowClick={(row) => navigate(`/employees/${row.id}`)}

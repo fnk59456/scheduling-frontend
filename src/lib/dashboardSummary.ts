@@ -71,6 +71,33 @@ export function pickWeekVersions(versions: ScheduleVersion[], weekSchedules: Sch
     .sort((a, b) => (a.branch_name ?? '').localeCompare(b.branch_name ?? '', 'zh-TW'))
 }
 
+/**
+ * `branch = null` 的班表涵蓋全機構，會和分店班表排到同一個人。
+ * 某人在兩邊本週都有排、而且兩邊期間都包含那一天時，只留一邊，避免班次重複計算：
+ * 簽核狀態較前面的優先，同狀態以分店班表為準。只排在其中一邊的人不受影響。
+ */
+export function dropOverlappingSchedules(schedules: Schedule[], versions: ScheduleVersion[]) {
+  const orgVersion = versions.find((v) => v.branch == null)
+  const byId = new Map(versions.map((v) => [v.id, v]))
+  if (!orgVersion) return schedules
+  const orgEmployees = new Set<number>()
+  const branchVersionsOf = new Map<number, Set<ScheduleVersion>>()
+  for (const s of schedules) {
+    if (s.status === 'cancelled') continue
+    const version = byId.get(s.schedule_version)
+    if (!version) continue
+    if (version === orgVersion) orgEmployees.add(s.employee.id)
+    else branchVersionsOf.set(s.employee.id, (branchVersionsOf.get(s.employee.id) ?? new Set()).add(version))
+  }
+  const covers = (v: ScheduleVersion, date: string) => v.period_start <= date && date <= v.period_end
+  return schedules.filter((s) => {
+    const branchVersions = [...(branchVersionsOf.get(s.employee.id) ?? [])].filter((v) => covers(v, s.schedule_date))
+    if (branchVersions.length === 0 || !orgEmployees.has(s.employee.id) || !covers(orgVersion, s.schedule_date)) return true
+    const orgWins = branchVersions.every((v) => statusRank[orgVersion.status] < statusRank[v.status])
+    return (s.schedule_version === orgVersion.id) === orgWins
+  })
+}
+
 /** 還沒結束的草稿（待簽核） */
 export function pendingDraftVersions(versions: ScheduleVersion[], todayKey: string) {
   return versions.filter((v) => v.status === 'draft' && v.period_end >= todayKey)

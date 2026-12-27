@@ -63,6 +63,8 @@ if (!schedule) {
   check('blockers／warnings 都是 {code, message} 且 message 非空',
     (r.candidates ?? []).flatMap((c) => [...c.blockers, ...c.warnings]).every((i) => typeof i.code === 'string' && i.message))
   check('人選帶本週工時數字', (r.candidates ?? []).every((c) => typeof c.week_hours_before === 'number' && typeof c.week_hours_after === 'number'))
+  check('人選帶 assignable，回應帶 version_branch／include_other_branches', (r.candidates ?? []).every((c) => typeof c.assignable === 'boolean')
+    && 'version_branch' in r && typeof r.include_other_branches === 'boolean')
   check('shift 帶 hours 供「加人」送 expected_hours', typeof r.shift?.hours === 'number')
 
   const add = await call('GET', `/schedules/versions/${version.id}/replacement-candidates/?date=${schedule.schedule_date}&shift_template=${schedule.shift_template.id}`)

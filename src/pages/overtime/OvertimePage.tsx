@@ -23,9 +23,9 @@ function monthRange(month: string) {
   return { date_from: `${month}-01`, date_to: `${month}-${String(lastDay).padStart(2, '0')}` }
 }
 
-function employeeName(record: { employee: { user_name: string; user: { first_name: string; last_name: string; username: string } } }) {
+function employeeName(record: { employee: { user_name: string; employee_id: string; user: { first_name: string; last_name: string } } }) {
   const employee = record.employee
-  return employee.user_name || `${employee.user.last_name}${employee.user.first_name}` || employee.user.username
+  return employee.user_name || `${employee.user.last_name}${employee.user.first_name}` || employee.employee_id
 }
 
 export default function OvertimePage() {

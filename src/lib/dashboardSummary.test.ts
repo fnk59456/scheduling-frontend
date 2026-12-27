@@ -4,6 +4,7 @@ import type { OvertimeRecord } from '@/types/overtime'
 import type { Schedule, ScheduleVersion } from '@/types/schedule'
 import {
   buildWeekHeatmap,
+  dropOverlappingSchedules,
   greetingFor,
   monthRange,
   pendingDraftVersions,
@@ -154,5 +155,38 @@ describe('pickWeekVersions', () => {
   it('待簽核草稿只算還沒結束的', () => {
     const versions = [version(1, {}), version(2, { period_end: '2026-11-30' }), version(3, { status: 'approved' })]
     expect(pendingDraftVersions(versions, '2026-12-07').map((v) => v.id)).toEqual([1])
+  })
+})
+
+describe('dropOverlappingSchedules', () => {
+  const on = (id: number, employeeId: number, versionId: number, date = '2026-12-07') =>
+    ({ ...schedule(id, employeeId, date, morning), schedule_version: versionId }) as Schedule
+  const org = (patch: Partial<ScheduleVersion> = {}) => version(1, patch)
+  const branch = (patch: Partial<ScheduleVersion> = {}) => version(2, { branch: 5, branch_name: '信義', ...patch })
+  const ids = (list: Schedule[]) => list.map((s) => s.id)
+
+  it('同一人兩邊都有排：同狀態留分店；只在一邊的人不受影響', () => {
+    const rows = [on(1, 10, 1), on(2, 10, 2), on(3, 11, 1), on(4, 12, 2)]
+    expect(ids(dropOverlappingSchedules(rows, [org(), branch()]))).toEqual([2, 3, 4])
+  })
+
+  it('不同天也只看一邊：分店排休的日子不會冒出全機構版的班', () => {
+    const rows = [on(1, 10, 1, '2026-12-08'), on(2, 10, 2, '2026-12-07')]
+    expect(ids(dropOverlappingSchedules(rows, [org(), branch()]))).toEqual([2])
+  })
+
+  it('全機構版已簽核、分店還是草稿：留全機構版', () => {
+    const rows = [on(1, 10, 1), on(2, 10, 2)]
+    expect(ids(dropOverlappingSchedules(rows, [org({ status: 'approved' }), branch()]))).toEqual([1])
+  })
+
+  it('分店班表期間沒涵蓋的日子，仍看全機構版', () => {
+    const rows = [on(1, 10, 1, '2026-12-07'), on(2, 10, 2, '2026-12-10')]
+    expect(ids(dropOverlappingSchedules(rows, [org(), branch({ period_start: '2026-12-09' })]))).toEqual([1, 2])
+  })
+
+  it('支援其他分店（兩份都是分店班表）不去重', () => {
+    const rows = [on(1, 10, 2), on(2, 10, 3)]
+    expect(ids(dropOverlappingSchedules(rows, [branch(), version(3, { branch: 6 })]))).toEqual([1, 2])
   })
 })

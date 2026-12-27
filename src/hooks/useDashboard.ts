@@ -5,7 +5,7 @@ import { anomalyApi, attendanceApi } from '@/api/endpoints/attendance'
 import { leavesApi } from '@/api/endpoints/leaves'
 import { overtimeApi } from '@/api/endpoints/overtime'
 import { useAuthStore } from '@/stores/authStore'
-import { monthRange, pickWeekVersions, toDateKey, weekDateKeys } from '@/lib/dashboardSummary'
+import { dropOverlappingSchedules, monthRange, pickWeekVersions, toDateKey, weekDateKeys } from '@/lib/dashboardSummary'
 
 /**
  * 儀表板用的資料。query key 沿用各功能頁的前綴（scheduleVersions、schedules、attendances…），
@@ -44,7 +44,7 @@ export function useDashboardData(today: Date) {
     return {
       versions: allVersions,
       weekVersions: picked,
-      weekSchedules: allSchedules.filter((s) => pickedIds.has(s.schedule_version)),
+      weekSchedules: dropOverlappingSchedules(allSchedules.filter((s) => pickedIds.has(s.schedule_version)), picked),
     }
   }, [versionsData, weekSchedulesData, weekDates])
 

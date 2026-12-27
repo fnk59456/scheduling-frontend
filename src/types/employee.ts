@@ -32,6 +32,7 @@ export interface Contract {
 
 export interface EmployeeUser {
   id: number
+  /** 後端的內部識別（沒填帳號的員工是 `emp-` 開頭的亂碼）。不要顯示、不要拿來搜尋。 */
   username: string
   email: string
   first_name: string
@@ -84,9 +85,7 @@ export interface EmployeeListItem {
 
 export interface EmployeeCreateRequest {
   user: {
-    username: string
-    email: string
-    password: string
+    email?: string
     first_name: string
     last_name: string
   }
@@ -103,11 +102,9 @@ export interface EmployeeCreateRequest {
 
 export interface EmployeeUpdateRequest {
   user?: {
-    username: string
-    email: string
-    password?: string
-    first_name: string
-    last_name: string
+    email?: string
+    first_name?: string
+    last_name?: string
   }
   employee_id?: string
   organization?: number

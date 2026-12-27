@@ -228,6 +228,8 @@ export type ReplacementCandidateStatus = 'recommended' | 'warning' | 'blocked'
 export interface ReplacementCandidate {
   employee: ReplacementEmployee
   status: ReplacementCandidateStatus
+  /** false = 已經排在這個班，存不進去，不要給套用按鈕 */
+  assignable: boolean
   /** 只用來排序，不顯示 */
   score: number
   same_branch: boolean
@@ -253,6 +255,10 @@ export interface ReplacementCandidatesResponse {
   weekday: number
   mode: 'replace' | 'add'
   scope: 'branch' | 'organization'
+  /** 班表綁的分店；null = 班表本來就是全機構 */
+  version_branch: number | null
+  /** 這次回應有沒有把其他分店的人也列進來 */
+  include_other_branches: boolean
   shift: {
     id: number
     name: string

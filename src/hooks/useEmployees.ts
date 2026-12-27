@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { employeesApi, certificationsApi } from '@/api/endpoints/employees'
 import { parseApiErrorMessage } from '@/api/errors'
+import { employeeFieldErrorSummary } from '@/lib/employeeFormErrors'
 import type {
   ContractCreateRequest,
   EmployeeAvailabilityUpdateRequest,
@@ -42,7 +43,7 @@ export function useCreateEmployee() {
     },
     onError: (err) => toast({
       title: '建立失敗',
-      description: parseApiErrorMessage(err, '無法建立員工'),
+      description: employeeFieldErrorSummary(err) ?? parseApiErrorMessage(err, '無法建立員工'),
       variant: 'destructive',
     }),
   })
@@ -58,7 +59,7 @@ export function useUpdateEmployee() {
     },
     onError: (err) => toast({
       title: '更新失敗',
-      description: parseApiErrorMessage(err, '無法更新員工'),
+      description: employeeFieldErrorSummary(err) ?? parseApiErrorMessage(err, '無法更新員工'),
       variant: 'destructive',
     }),
   })

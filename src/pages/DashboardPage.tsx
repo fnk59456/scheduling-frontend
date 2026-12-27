@@ -71,7 +71,7 @@ export default function DashboardPage() {
   const todayLabel = `${todayKey}（週${weekdays[(now.getDay() + 6) % 7]}）`
   const place = [user?.organization_name, user?.branch_name].filter(Boolean).join(' · ')
 
-  const versionSummary = weekVersions.map((v) => `${v.branch_name ? `${v.branch_name}：` : ''}${v.version_label}（${v.status_display}）`).join('、')
+  const versionSummary = weekVersions.map((v) => `${v.branch_name ? `${v.branch_name}：` : weekVersions.length > 1 ? '全機構：' : ''}${v.version_label}（${v.status_display}）`).join('、')
   const heatmap = useMemo(() => buildWeekHeatmap(weekSchedules, weekDates), [weekSchedules, weekDates])
   const shiftColorIndex = useMemo(() => new Map(heatmap.shifts.map((s, i) => [s.id, i % shiftPalette.length])), [heatmap.shifts])
   const weekShiftCount = weekSchedules.filter(isWorkingSchedule).length

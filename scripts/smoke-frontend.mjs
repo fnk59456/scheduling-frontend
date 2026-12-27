@@ -12,6 +12,9 @@ const overtimeApi = read('src/api/endpoints/overtime.ts')
 const overtimeHooks = read('src/hooks/useOvertime.ts')
 const issueTooltip = read('src/pages/schedules/ScheduleIssueTooltip.tsx')
 const rosterInsights = read('src/lib/rosterInsights.ts')
+const employeesPage = read('src/pages/employees/EmployeesPage.tsx')
+const employeeTypes = read('src/types/employee.ts')
+const dashboardHook = read('src/hooks/useDashboard.ts')
 const dashboard = read('src/pages/DashboardPage.tsx')
 
 const checks = [
@@ -42,7 +45,7 @@ const checks = [
     && !/candidates[^\n]*\.sort\(/.test(replacementDialog)],
   ['不建議預設收合、選了要確認', replacementDialog.includes('useState(false)') && replacementDialog.includes('仍要排入')],
   ['非草稿版本不顯示套用按鈕', replacementDialog.includes("version_status === 'draft'")],
-  ['可加查其他分店', replacementDialog.includes('也看其他分店的人') && replacementDialog.includes('include_other_branches: true')],
+  ['可加查其他分店', replacementDialog.includes('也看其他分店的人') && replacementDialog.includes('include_other_branches: true') && replacementDialog.includes('version_branch != null')],
   ['三個入口都有', schedules.includes('openReplacement({ schedule: editingSchedule.id })')
     && compliancePanel.includes('找人補班') && schedules.includes('openCoverageReplacement(item)')],
   ['套用後重跑合規檢查', schedules.includes('refreshAfterReplacement')],
@@ -56,6 +59,14 @@ const checks = [
   ['班表可搜尋員工', schedules.includes('搜尋員工姓名、編號或職位') && schedules.includes('visibleEmployees.map((e)')],
   ['定位問題前清除搜尋', schedules.includes("setEmployeeQuery('')")],
   ['班表有每日人數列', schedules.includes('當日人數') && schedules.includes('buildDailyHeadcount')],
+  // ===== 2026-12-26 員工帳號、密碼改由後端處理 =====
+  ['員工表單不送帳號密碼', !/username|password/.test(employeeForm) && employeeForm.includes('Email（選填）')],
+  ['員工請求型別沒有密碼', !employeeTypes.includes('password')],
+  ['員工搜尋不比對內部帳號', !employeesPage.includes('user.username') && !schedules.includes('user.username')],
+  ['員工表單錯誤顯示在欄位下方', ['email', 'employee_id', 'hire_date', 'organization'].every((key) => employeeForm.includes(`{fieldErrors.${key}}`))],
+  ['存不進去的人選沒有套用按鈕', replacementDialog.includes('candidate.assignable !== false')],
+  ['其他分店開關跟著回應', replacementDialog.includes('checked={data.include_other_branches}')],
+  ['儀表板全機構與分店班表不重複計算', dashboardHook.includes('dropOverlappingSchedules(')],
   // ===== 2026-12 儀表板改用真實資料 =====
   ['儀表板不再使用假資料', !/mock|NT\$ 23,480|2026\/W17|台北中山店/.test(dashboard)],
   ['儀表板資料走 hook', dashboard.includes('useDashboardData(now)') && !dashboard.includes('apiClient')],

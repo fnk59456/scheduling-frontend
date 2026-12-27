@@ -92,7 +92,7 @@ export default function EmployeeDetailPage() {
   const allCerts = allCertsData?.results ?? []
   const employeeCertIds = employee.certifications.map((c) => c.id)
   const availableCerts = allCerts.filter((c) => !employeeCertIds.includes(c.id))
-  const displayName = `${employee.user.last_name}${employee.user.first_name}`.trim() || employee.user.username
+  const displayName = `${employee.user.last_name}${employee.user.first_name}`.trim() || employee.employee_id
   const slots = availabilityQuery.data?.time_slots ?? []
 
   const handleAddContract = async (e: React.FormEvent) => {

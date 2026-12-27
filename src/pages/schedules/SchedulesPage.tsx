@@ -705,7 +705,7 @@ export default function SchedulesPage() {
   const visibleEmployees = useMemo(() => employees.filter((employee) => matchesEmployeeQuery({
     employee_id: employee.employee_id,
     position: employee.position,
-    names: [employee.user_name, `${employee.user.first_name} ${employee.user.last_name}`, employee.user.username],
+    names: [employee.user_name, `${employee.user.first_name} ${employee.user.last_name}`],
   }, employeeQuery)), [employeeQuery, employees])
 
   const weekDates = useMemo(() => weekDays.map(fmtDate), [weekDays])
@@ -1928,10 +1928,10 @@ export default function SchedulesPage() {
                       <td className="sticky left-0 z-20 bg-background p-3 pr-10 align-top">
                         <div className="flex items-center gap-2">
                           <div className="h-7 w-7 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-semibold shrink-0">
-                            {(e.user_name || e.user.first_name || e.user.username).slice(0, 1)}
+                            {(e.user_name || e.user.first_name || e.employee_id).slice(0, 1)}
                           </div>
                           <div>
-                            <div className="font-medium text-sm">{e.user_name || `${e.user.first_name} ${e.user.last_name}`.trim() || e.user.username}</div>
+                            <div className="font-medium text-sm">{e.user_name || `${e.user.first_name} ${e.user.last_name}`.trim() || e.employee_id}</div>
                             <div className="text-[11px] text-muted-foreground">{e.employee_id} · {e.position}</div>
                           </div>
                         </div>
@@ -1939,8 +1939,8 @@ export default function SchedulesPage() {
                           type="button"
                           className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/70 transition hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                           onClick={(event) => openEmployeeMonthSchedule(e, event.currentTarget)}
-                          title={`查看${e.user_name || e.user.first_name || e.user.username}的月班表`}
-                          aria-label={`查看${e.user_name || e.user.first_name || e.user.username}的月班表`}
+                          title={`查看${e.user_name || e.user.first_name || e.employee_id}的月班表`}
+                          aria-label={`查看${e.user_name || e.user.first_name || e.employee_id}的月班表`}
                         >
                           <CalendarDays className="h-4 w-4" />
                         </button>
@@ -2622,7 +2622,7 @@ export default function SchedulesPage() {
                   <SelectContent>
                     {employees.map((e) => (
                       <SelectItem key={e.id} value={String(e.id)}>
-                        {e.user_name || `${e.user.first_name} ${e.user.last_name}`.trim() || e.user.username}（{e.employee_id}）
+                        {e.user_name || `${e.user.first_name} ${e.user.last_name}`.trim() || e.employee_id}（{e.employee_id}）
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2677,13 +2677,6 @@ export default function SchedulesPage() {
               <div className="space-y-3 rounded-lg border p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-medium">班次合規診斷</h3>
-                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs"
-                    onClick={() => {
-                      setShowScheduleDialog(false)
-                      openReplacement({ schedule: editingSchedule.id })
-                    }}>
-                    <Users className="mr-1 h-3.5 w-3.5" />找人換班
-                  </Button>
                   <Badge variant="destructive" className="ml-auto">
                     違規 {(scheduleIssuesById.get(editingSchedule.id) ?? []).filter((issue) => issue.severity === 'hard').length}
                   </Badge>
@@ -2729,6 +2722,13 @@ export default function SchedulesPage() {
                     </div>
                   ))}
                 </div>
+                <Button type="button" size="sm" variant="outline"
+                  onClick={() => {
+                    setShowScheduleDialog(false)
+                    openReplacement({ schedule: editingSchedule.id })
+                  }}>
+                  <Users className="mr-1 h-3.5 w-3.5" />找人換班
+                </Button>
               </div>
             )}
 
